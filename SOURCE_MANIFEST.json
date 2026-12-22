@@ -75,8 +75,8 @@
       "sha256": "1ff086811f0bf44ec265a815682c35a21bd0e141e1c66eec703b840084f5e614"
     },
     "README.md": {
-      "bytes": 27093,
-      "sha256": "410ec5e049801db29e369574c78b2ff30283710627a3ae2281e2de7b45106ad2"
+      "bytes": 27053,
+      "sha256": "4d128d8c965d0e9722280889fa94c49ccfe7b10defc2a19b743b92b7da1c20a4"
     },
     "Run AetherTwin.cmd": {
       "bytes": 520,
@@ -3013,6 +3013,10 @@
     "docs/images/command-center-concept.png": {
       "bytes": 2124259,
       "sha256": "ee2a7dc1c26757780be9e8c243c5878cc745d10e29105cfacad406e028944dd6"
+    },
+    "docs/site_card.jpg": {
+      "bytes": 260361,
+      "sha256": "58525f65e22815e0190cadab1402cbcefe85e43c1e020e829c60c85cc5f60608"
     },
     "hardware_halo/README.md": {
       "bytes": 9434,
