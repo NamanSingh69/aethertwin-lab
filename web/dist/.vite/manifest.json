@@ -1,12 +1,12 @@
 {
-  "_SpatialRenderer-4Rd5zJa8.js": {
-    "file": "assets/SpatialRenderer-4Rd5zJa8.js",
+  "_SpatialRenderer-B8I5ZEJP.js": {
+    "file": "assets/SpatialRenderer-B8I5ZEJP.js",
     "name": "SpatialRenderer",
     "imports": [
       "_rolldown-runtime-4tVxZq34.js",
+      "_three-vendor-B2H_vWTY.js",
       "_spatial-contracts-5dNHg0oU.js",
-      "_appearance-BEtXmM5s.js",
-      "_three-vendor-a2tZkKsF.js"
+      "_appearance-CW6GGoVC.js"
     ],
     "dynamicImports": [
       "node_modules/three/examples/jsm/libs/meshopt_decoder.module.js",
@@ -14,15 +14,15 @@
       "src/scene/photoreal.ts"
     ]
   },
-  "_UnrealBloomPass-MMFnCfTM.js": {
-    "file": "assets/UnrealBloomPass-MMFnCfTM.js",
+  "_UnrealBloomPass-Dzs5FIXQ.js": {
+    "file": "assets/UnrealBloomPass-Dzs5FIXQ.js",
     "name": "UnrealBloomPass",
     "imports": [
-      "_three-vendor-a2tZkKsF.js"
+      "_three-vendor-B2H_vWTY.js"
     ]
   },
-  "_appearance-BEtXmM5s.js": {
-    "file": "assets/appearance-BEtXmM5s.js",
+  "_appearance-CW6GGoVC.js": {
+    "file": "assets/appearance-CW6GGoVC.js",
     "name": "appearance"
   },
   "_modulepreload-polyfill-P2Xu9kJm.js": {
@@ -44,18 +44,18 @@
     "file": "assets/spatial-contracts-5dNHg0oU.js",
     "name": "spatial-contracts"
   },
-  "_three-vendor-a2tZkKsF.js": {
-    "file": "assets/three-vendor-a2tZkKsF.js",
+  "_three-vendor-B2H_vWTY.js": {
+    "file": "assets/three-vendor-B2H_vWTY.js",
     "name": "three-vendor"
   },
   "benchmark.html": {
-    "file": "assets/benchmark-Bn_nbAYG.js",
+    "file": "assets/benchmark-BUQIoTWN.js",
     "name": "benchmark",
     "src": "benchmark.html",
     "isEntry": true,
     "imports": [
       "_modulepreload-polyfill-P2Xu9kJm.js",
-      "_SpatialRenderer-4Rd5zJa8.js"
+      "_SpatialRenderer-B8I5ZEJP.js"
     ]
   },
   "explainer.html": {
@@ -73,7 +73,7 @@
     ]
   },
   "index.html": {
-    "file": "assets/index-BCv8qaBi.js",
+    "file": "assets/index-COyGXdsf.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -81,10 +81,10 @@
       "_modulepreload-polyfill-P2Xu9kJm.js",
       "_react-vendor-Br0ptrPz.js",
       "_spatial-contracts-5dNHg0oU.js",
-      "_appearance-BEtXmM5s.js"
+      "_appearance-CW6GGoVC.js"
     ],
     "dynamicImports": [
-      "_SpatialRenderer-4Rd5zJa8.js"
+      "_SpatialRenderer-B8I5ZEJP.js"
     ],
     "css": [
       "assets/index-DtCvUPy7.css"
@@ -100,23 +100,23 @@
     "isDynamicEntry": true
   },
   "src/scene/effects.ts": {
-    "file": "assets/effects-_HwHNTkG.js",
+    "file": "assets/effects-CgJSEjA5.js",
     "name": "effects",
     "src": "src/scene/effects.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_three-vendor-a2tZkKsF.js",
-      "_UnrealBloomPass-MMFnCfTM.js"
+      "_three-vendor-B2H_vWTY.js",
+      "_UnrealBloomPass-Dzs5FIXQ.js"
     ]
   },
   "src/scene/photoreal.ts": {
-    "file": "assets/photoreal-ByMN6QAp.js",
+    "file": "assets/photoreal-BKNQVGPo.js",
     "name": "photoreal",
     "src": "src/scene/photoreal.ts",
     "isDynamicEntry": true,
     "imports": [
-      "_three-vendor-a2tZkKsF.js",
-      "_UnrealBloomPass-MMFnCfTM.js"
+      "_three-vendor-B2H_vWTY.js",
+      "_UnrealBloomPass-Dzs5FIXQ.js"
     ]
   }
 }

@@ -3,11 +3,11 @@
   "static_imports": [
     "benchmark.html",
     "_modulepreload-polyfill-P2Xu9kJm.js",
-    "_SpatialRenderer-4Rd5zJa8.js",
+    "_SpatialRenderer-B8I5ZEJP.js",
     "_rolldown-runtime-4tVxZq34.js",
+    "_three-vendor-B2H_vWTY.js",
     "_spatial-contracts-5dNHg0oU.js",
-    "_appearance-BEtXmM5s.js",
-    "_three-vendor-a2tZkKsF.js"
+    "_appearance-CW6GGoVC.js"
   ],
   "studio_entry_executed": false,
   "studio_css_inherited": false,
