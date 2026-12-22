@@ -1,12 +1,14 @@
 # AetherTwin — lab digital twin
 
-[![AetherTwin landing page: a robotics lab, measured in 3D from a hand-pushed cart](web/src/landing/img/og.jpg)](https://aethertwin-showcase.vercel.app)
+[![AetherTwin landing page: a robotics lab, measured in 3D by a laser on a cart](docs/site_card.jpg)](https://aethertwin-showcase.vercel.app)
 
 **[Public site with a 3D replay](https://aethertwin-showcase.vercel.app)** (recorded lab data, not live) ·
-**[Case study](docs/CASE_STUDY.md)** · **[Future work](docs/FUTURE_WORK.md)** · **[Resume wording](docs/RESUME_ENTRY.md)**
+**[Case study](docs/CASE_STUDY.md)** · **[Future work](docs/FUTURE_WORK.md)**
 
 A sensing cart (Unitree L2 LiDAR and Orbbec depth camera on a Raspberry Pi 5) streams raw data over Wi-Fi to a GPU
 laptop, which builds a 3D twin of the lab with tracking, risk fields and path planning, shown in a browser studio.
+It comes from the K-Explore Robotics programme at KIIT: a team of six, software and system design by
+[Naman Singh](https://naman-singh-ai.vercel.app).
 
 | Measured | What it is | Source |
 |---|---|---|
@@ -75,10 +77,9 @@ python3.12 -m venv .venv
 .venv/bin/python -m command_center --mode sim --open-browser
 ```
 
-For the environment prepared with this delivery, the interpreter is
-`../../work/locked_venv/Scripts/python.exe`. `Run AetherTwin.cmd` opens the browser
-demonstration. `Run Lab.cmd` retains the Open3D/OpenCV viewer. Both select that
-environment or a project-local `.venv`. The classic Windows viewer defaults to
+`Run AetherTwin.cmd` opens the browser
+demonstration. `Run Lab.cmd` retains the Open3D/OpenCV viewer. Both use the
+project-local `.venv`. The classic Windows viewer defaults to
 the included Mesa software renderer. The browser uses its own GPU rendering.
 Ubuntu's classic viewer uses the native OpenGL driver. See **Graphics verification** for
 the process-local Windows compatibility adapter and its source/licences.
