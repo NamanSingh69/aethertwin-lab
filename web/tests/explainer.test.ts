@@ -109,7 +109,7 @@ describe("explainer math ports", () => {
 
   it("uses the decay the shipped configuration sets, in the lab and in the text", () => {
     const config = readFileSync(resolve(repo, "config/system_config.yaml"), "utf8");
-    const shipped = Number(config.match(/^mapping:\r?\n(?: +.*\r?\n)*? +decay_rate: ([\d.]+)/m)![1]);
+    const shipped = Number(config.match(/^mapping:\r?\n(?: .*\r?\n)*? +decay_rate: ([\d.]+)/m)![1]);
     expect(LOG_ODDS.decay).toBe(shipped);
     const mapping = CHAPTERS.find((chapter) => chapter.id === "mapping")!;
     expect(mapping.engineer).toContain(`decay by ${shipped} per 0.1 s (config/system_config.yaml)`);

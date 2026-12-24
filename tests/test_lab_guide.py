@@ -1,5 +1,5 @@
 """tools/lab_guide.py runs the commands of docs/LAB_DAY.md and no others, asks each number once, and resumes."""
-import json,re,sys
+import json,random,re,sys
 from pathlib import Path
 import pytest
 
@@ -16,8 +16,12 @@ class Day:
     def __init__(self,tmp_path,answer=lambda q:None,code=lambda line:2 if 'join_stops' in line else 0,there=()):
         self.asked=[];self.said=[];self.ran=[];self.clock=1000.;self.answer=answer;self.code=code
         def ask(q):
-            self.asked.append(q);given=self.answer(q)
+            self.asked.append(q)
+            if len(self.asked)>2000:raise AssertionError(f'asked for ever: {q}')
+            given=self.answer(q)
             if given is not None:return given
+            if '[a] for all' in q:return 'o'
+            if '[u] use' in q:return 'k'
             name=re.search(r'(\w+) = $',q)
             return VALUES[name[1]] if name else 'l' if 'LiDAR-only' in q else 'y' if q.startswith(('[y]','Only if')) else ''
         def run(lang,line):self.ran.append(line);self.clock+=60;return self.code(line)
@@ -156,6 +160,77 @@ def test_running_an_edited_command_again_runs_the_same_command(tmp_path):
     assert ran==['x --input rec\\commissioning_jan27']*2  # back to the first take, and it stays there
 
 
-def test_a_recording_given_another_name_is_used_afterwards(tmp_path):
-    ran,guide=one(tmp_path,'py tools/rig.py record commissioning_jan27 --duration 600','commissioning_jan27 => commissioning_slow_jan27',[0])
-    assert 'commissioning_slow_jan27' in ran[0] and guide.state['renames']['commissioning_jan27']=='commissioning_slow_jan27'
+RECORD='py tools/rig.py record walks_jan27 --duration 360'
+
+
+@pytest.mark.parametrize('made,reply,after',[(True,'u','empty_room_jan27'),(True,'k',None),(False,None,None)])
+def test_a_recording_given_another_name_counts_only_when_told_so(tmp_path,made,reply,after):
+    """An extra recording must not take the place of the first one, nor may one that was never made."""
+    there=[];asked=[]
+    def answer(q):
+        if q.startswith('  Text to add'):return 'walks_jan27 => empty_room_jan27'
+        if '[e] change' in q:asked.append(q);return 'e' if len(asked)==1 else ''
+        if '[u]' in q:assert reply,q;return reply
+    day=Day(tmp_path,answer,code=lambda line:there.append('empty_room_jan27') if made else 1);day.there=there
+    guide=day.make();guide.exists=lambda p:p.name in there;guide.command(guide.steps[0],0,{'lang':'powershell'},RECORD)
+    assert guide.state['renames'].get('walks_jan27')==after
+
+
+@pytest.mark.parametrize('reply,later',[('a','aethertwin_twin_jan27'),('o','aethertwin_twin_jan27_2')])
+def test_going_back_to_an_earlier_take_asks_for_how_long(tmp_path,reply,later):
+    guide=Day(tmp_path,lambda q:'aethertwin_twin_jan27_2 => aethertwin_twin_jan27' if q.startswith('  Text to add') else reply if '[a]' in q else None).make()
+    guide.state['renames']={'aethertwin_twin_jan27':'aethertwin_twin_jan27_2'}
+    assert guide.edit('x --twin h\\aethertwin_twin_jan27_2')=='x --twin h\\aethertwin_twin_jan27'
+    assert tool.fill('aethertwin_twin_jan27',{},guide.state['renames'])==later
+
+
+def test_a_changed_line_survives_a_stop(tmp_path):
+    step=[0];line='x --input rec\\commissioning_jan27'
+    def answer(q):
+        if q.startswith('  Text to add'):return '--until-seconds 200'
+        if '[e] change' in q:step[0]+=1;return {1:'e',2:'q'}.get(step[0],'')
+    day=Day(tmp_path,answer);block={'lang':'powershell'};guide=day.make()
+    with pytest.raises(tool.Quit):guide.command(guide.steps[0],0,block,line)
+    again=day.make();again.command(again.steps[0],0,block,line);assert day.ran==[line+' --until-seconds 200']
+    again.command(again.steps[0],1,block,line);assert day.ran[-1]==line  # the next command is the runbook's own
+
+
+def test_a_repeat_that_was_skipped_leaves_the_earlier_take(tmp_path):
+    guide=Day(tmp_path,lambda q:'s' if '[e] change' in q else None,there=('walks_jan27',)).make()
+    guide.command(guide.steps[0],0,{'lang':'powershell'},RECORD);assert guide.state['renames']=={}
+    stopped=Day(tmp_path/'q',lambda q:'q' if '[e] change' in q else None,there=('walks_jan27',)).make()
+    with pytest.raises(tool.Quit):stopped.command(stopped.steps[0],0,{'lang':'powershell'},RECORD)
+    assert stopped.state['renames']=={}
+
+
+TAKE=re.compile(r'aethertwin_rec[\\/](\w+)|(aethertwin_twin\w+)|rig\.py record (\w+)')
+
+
+@pytest.mark.parametrize('seed',range(40))
+def test_a_careless_operator_never_loses_the_take_that_exists(tmp_path,seed):
+    """Runs, skips, edits, repeats, quits and resumes at random through the real runbook; commands fail at random. SIMULATED."""
+    rng=random.Random(seed);made=[];edited=[False];root=lambda name:re.sub(r'_\d+$','',name)
+    def answer(q):
+        if q.startswith('  Text to add'):
+            edited[0]=True;names=[n for n in made if len(re.findall(rf'(?<!\w){n}(?!\w)',line[0]))==1];other=[n for n in made if names and root(n)==root(names[0]) and n!=names[0]]
+            return f'{names[0]} => {rng.choice(other)}' if other else '--until-seconds 200'
+        if '[e] change' in q:return rng.choices(['','s','g','e','q'],[80,6,2,8,4])[0]
+        if '[r] run it again' in q:return rng.choice(['','r'])
+        if '[r]' in q:return rng.choices(['y','r'],[9,1])[0] if q.startswith('[y]') else ''
+        if '[u] use' in q or '[a] for all' in q or '[k] keep' in q or "[o] the runbook's" in q:
+            found=re.findall(r'\[(\w+)\]',q);return rng.choice(['' if f=='Enter' else f for f in found])
+    line=['']
+    def run(command):
+        names=[next(filter(None,m)) for m in TAKE.findall(command)];output=re.search(r'(?:rig\.py record |--output \S*?)(\w+_jan27\w*)',command);target=output[1] if output else None
+        for name in names:
+            if name!=target and not edited[0] and any(root(n)==root(name) for n in made):assert name in made,(command,made)
+        edited[0]=False;good=rng.random()<.8
+        if target and names and (good or rng.random()<.5) and target not in made:made.append(target)
+        return 0 if good else 1
+    day=Day(tmp_path,answer,code=run,there=made);say=day.said.append
+    for _ in range(400):
+        day.said.clear();day.asked.clear();guide=day.make();guide.say=lambda text:(line.__setitem__(0,text) if '\n  > ' in text else None,say(text))
+        guide.go()
+        if any('End of the runbook' in text for text in day.said):break
+    else:raise AssertionError('never reached the end')
+    assert len(day.ran)>40 and len(set(made))==len(made)

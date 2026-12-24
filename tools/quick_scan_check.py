@@ -111,7 +111,7 @@ def main(argv=None):
     if 'path_m' in out:print(f"  path {out['path_m']:.1f} m, ends {out['start_to_end_m']:.2f} m from its start")
     for line in out['reasons']:print(f'  WRONG: {line}')
     for line in out['look_at']:print(f'  LOOK AT: {line}')
-    if out['verdict']=='keep part':print(f"  The first {out['good_until_s']:.0f} s are good. Record again if there is time; if not, build them: add --until-seconds {out['good_until_s']:.0f} to the build command (in lab_guide.py: e at that command)")
+    if out['verdict']=='keep part':print(f"  The first {out['good_until_s']:.0f} s are good. Record again if there is time; if not, build them: add --until-seconds {out['good_until_s']:.0f} to the build command (in lab_guide.py: e at that command) and check that its --input is {out['recording']}")
     if a.json:a.json.write_text(json.dumps(out,indent=2),encoding='utf-8')
     return {'keep':0,'keep part':1,'record again':2}[out['verdict']]
 

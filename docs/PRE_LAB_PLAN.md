@@ -13,7 +13,7 @@ in the rehearsal (S6), each with a test.
 |---|---|---|
 | The pushed scan is unusable | The only real push failed: the LiDAR went silent for 9.6 s, turns reached 109 degrees a second | S1-S4, H4 |
 | The map is bent and nobody notices | A simulated scan came out 0.22 m off. Since 24 December the build corrects the whole path and warns of a bend | S1, S2 |
-| Time runs out | The plan is 195 minutes with no slack; the build of a 600 s scan alone took about 20, now 13 LiDAR-only (calibrated not timed, perhaps 25 or more) | S4, S5, S6, S10 |
+| Time runs out | The plan is 195 minutes with no slack; the build of a 600 s scan alone took about 20, now 13 LiDAR-only and 17 with the camera (the latter on a simulated scan) | S4, S5, S6, S10 |
 | Calibration is refused | The four-hole board has only ever met simulated data | H2; monitor; then LiDAR-only |
 | The laptop runs out of memory | It stopped two rehearsals on 23 December | S7 |
 | Parts are missing | Nothing has been ordered | H1 |

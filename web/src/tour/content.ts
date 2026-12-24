@@ -86,10 +86,10 @@ export const STEPS: Step[] = [
   {
     id: "unproven",
     title: "What is not proven yet",
-    text: "Seen from above: the laser stood in one place only. These are still open.",
+    text: "Seen from above: the laser stood in one place only. Still open:",
     points: [
       "Accuracy: the twin has not been checked against independent measurements.",
-      "Level: this map leans about 4 degrees, because the scanner did. The program now warns about that.",
+      "Level: this map leans about 4 degrees, like the scanner did. The program now warns.",
       "Camera: it is not lined up with the laser yet, so the live run used the laser only.",
       "Speed: half of the frames took longer than 140 ms. The target is 35 ms.",
       "Endurance: the live run lasted 15 minutes. The full test needs 30.",

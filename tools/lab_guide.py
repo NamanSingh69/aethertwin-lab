@@ -181,29 +181,49 @@ class Guide:
                 # The new name too may have been repeated since, unless this goes back from the repeat to the first take.
                 now=fill(new,{},self.state['renames']);now=new if now==name else now
                 if now!=new:self.say(f'  {now} is used: the repeat of {new}.')
+                root=re.sub(r'_\d+$','',name)
+                if root==re.sub(r'_\d+$','',now) and self.answer(f'  [o] {now} for this command only, [a] for all later commands too:',('o','a'))=='a':self.count(root,now)
                 return re.sub(rf'(?<!\w){re.escape(name)}(?!\w)',lambda m:now,line)
             self.say(f'  "{old}" must be in the line exactly once, as a whole name.')
+
+    def count(self,root,name):
+        """From here on `name` is the recording or map meant by the runbook's `root`."""
+        if root==name:self.state['renames'].pop(root,None)
+        else:self.state['renames'][root]=name
+        self.undo=None;self.save()
+
+    def forget(self):
+        """The repeat was not made after all, so the earlier take still counts."""
+        if self.undo is not None:self.state['renames']=self.undo;self.undo=None;self.save()
 
     def command(self,step,index,block,raw,line=None):
         """Run, skip or go to the gate. Returns False when the rest of the step is skipped. line: the final command, when it runs again."""
         if raw.startswith('#'):self.say(f'\n  {raw[1:].strip()}');return True
         for name in re.findall(r'<([A-Z_]+)>',raw):
             if name not in self.state['values']:self.value(name)
+        self.undo=None;kept=self.state.get('edited')
+        if line is None and kept and kept['at']==[step['id'],index]:
+            self.say(f"\n  You had changed this command to:\n  > {kept['line']}")
+            if self.answer("[Enter] use it, [o] the runbook's own:",('','o'))=='':line=kept['line']
         line=line or fill(raw,self.state['values'],self.state['renames'])
         if 'build-twin' in line and 'aethertwin_twin_stops' in line:
             self.say('\n  The map is already there, from stop and scan (step 6): the build is not needed.')
             if self.answer('[Enter] leave the build out, [y] build all the same:',('','y'))=='':self.note(command=line,skipped=True);return True
         while True:
-            line=self.free_name(line);self.say(f'\n  > {line}'+('\n    (opens its own window; stop it there with Ctrl+C)' if service(line) else ''));reply=self.answer('[Enter] run, [s] skip, [g] skip to the gate, [e] change this line:',('','s','g','e'))
+            line=self.free_name(line);self.say(f'\n  > {line}'+('\n    (opens its own window; stop it there with Ctrl+C)' if service(line) else ''))
+            try:reply=self.answer('[Enter] run, [s] skip, [g] skip to the gate, [e] change this line:',('','s','g','e'))
+            except Quit:self.forget();raise
             if reply!='e':break
             changed=self.edit(line)
-            if changed!=line:self.note(edited=line,to=changed);line=changed
+            if changed!=line:self.state['edited']={'at':[step['id'],index],'line':changed};self.note(edited=line,to=changed);line=changed
+        if reply:self.forget()
         if reply=='g':self.note(command=line,skipped=True);return False
         if reply=='s':self.note(command=line,skipped=True);return True
         began=self.now();code=self.run(block['lang'],line);self.note(command=line,exit=code,seconds=round(self.now()-began,1))
         takes=[re.search(r'tools/rig\.py record (\w+)',text) for text in (raw,line)]
-        if all(takes) and fill(takes[0][1],{},self.state['renames'])!=takes[1][1]:
-            self.state['renames'][takes[0][1]]=takes[1][1];self.save();self.say(f'  This recording, {takes[1][1]}, is used from here on.')
+        if all(takes):
+            meant,new=fill(takes[0][1],{},self.state['renames']),takes[1][1]
+            if new!=meant and self.exists(Path.home()/'aethertwin_rec'/new) and self.answer(f'  Later commands use {meant}. [u] use {new} instead, [k] keep {meant}:',('u','k'))=='u':self.count(takes[0][1],new)
         made=re.search(r'(?:build-twin|join_stops\.py).*--output \S*\\(aethertwin_twin\w+)',line)
         if code==0 and made and fill('aethertwin_twin_jan27',{},self.state['renames'])!=made[1]:
             self.state['renames']['aethertwin_twin_jan27']=made[1];self.save();self.say(f'  This map, {made[1]}, is used from here on.')
@@ -216,7 +236,7 @@ class Guide:
             if self.exists(path):
                 new=next_name(name,lambda n:self.exists(path.with_name(n)));self.say(f'\n  {name} is already there. A repeat would be called {new}, and so in every later command.')
                 if self.answer(f'[Enter] use {new}, [k] keep {name}:',('','k'))=='':
-                    root=next((old for old,now in self.state['renames'].items() if now==name),name);self.state['renames'][root]=new;self.save();line=re.sub(rf'(?<![\w]){re.escape(name)}(?![\w])',lambda m:new,line)
+                    root=next((old for old,now in self.state['renames'].items() if now==name),name);self.undo=dict(self.state['renames']) if self.undo is None else self.undo;self.state['renames'][root]=new;self.save();line=re.sub(rf'(?<![\w]){re.escape(name)}(?![\w])',lambda m:new,line)
         return line
 
     def do(self,step):
@@ -239,7 +259,7 @@ class Guide:
                     self.note(left_out=block['lines'][0])
                     while self.state['command']<len(commands) and commands[self.state['command']][0] is block:self.state['command']+=1
                     self.save();continue
-            go_on=self.command(step,index,block,raw);self.state['command']=index+1 if go_on else len(commands);self.save()
+            go_on=self.command(step,index,block,raw);self.state.pop('edited',None);self.state['command']=index+1 if go_on else len(commands);self.save()
         if number==99:return
         while True:
             self.say(f"\nGOOD: {section(step['body'],'Good')}\nGO / NO-GO: {section(step['body'],'Go / no-go')}")

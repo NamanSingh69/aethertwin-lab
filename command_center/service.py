@@ -103,6 +103,12 @@ class SceneHub:
 MAX_JSON_DEPTH=32  # real payloads are under 6 deep; far deeper ones overflow the recursion limit downstream
 
 
+def beneath(root,name):
+    """The path of `name` inside root, or None. A drive or \\\\server path is refused before it is resolved: on Windows that alone contacts the server."""
+    if name.startswith(('/','\\')) or ':' in name or '\0' in name:return None
+    path=(root/name).resolve();return path if path.is_relative_to(root) else None
+
+
 def nested_deeper_than(value,limit):
     stack=[(value,1)]
     while stack:
@@ -276,8 +282,8 @@ def create_app(runtime=None,*,hub=None,controls=None,host='127.0.0.1',asset_root
         require_role(request)
         if asset_root is None or '..' in Path(filename).parts or not (filename.endswith('manifest.json') or filename.endswith('.glb')):
             raise HTTPException(404,'Unknown scene asset')
-        path=(asset_root/filename).resolve()
-        if not path.is_relative_to(asset_root) or not path.is_file():raise HTTPException(404,'Unknown scene asset')
+        path=beneath(asset_root,filename)
+        if path is None or not path.is_file():raise HTTPException(404,'Unknown scene asset')
         return FileResponse(path,media_type='model/gltf-binary' if path.suffix=='.glb' else 'application/json')
 
     @app.get('/api/v2/appearance/{filename}')
@@ -341,8 +347,8 @@ def create_app(runtime=None,*,hub=None,controls=None,host='127.0.0.1',asset_root
     async def frontend(path:str):
         if path.startswith(('api/','ws/')):raise HTTPException(404,'Unknown API endpoint')
         if frontend_root is None:raise HTTPException(404,'Build the browser frontend first')
-        candidate=(frontend_root/path).resolve()
-        if not candidate.is_relative_to(frontend_root):raise HTTPException(404)
+        candidate=beneath(frontend_root,path)
+        if candidate is None:raise HTTPException(404)
         if candidate.is_file():
             hashed=candidate.parent==frontend_root/'assets'
             return FileResponse(candidate,headers={'Cache-Control':IMMUTABLE_CACHE if hashed else 'no-cache'})

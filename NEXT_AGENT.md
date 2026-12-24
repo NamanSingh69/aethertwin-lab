@@ -81,7 +81,7 @@ latency, LEDs, the wired link. `hardware_verified` is false.
 ## 4. Next tasks
 
 1. **Baseline check** before changing code: `tools/repository_manifest.py --check`, `tools/fast_check.py --full`, and in `web/`
-   `npm test` and `npm run build` with a clean `git status`. On 24 December: 1,386 Python tests passed (13 skipped), 139 web tests,
+   `npm test` and `npm run build` with a clean `git status`. On 25 December: 1,433 Python tests passed (13 skipped), 139 web tests,
    45 browser tests. If `npm` fails with `ENOENT ... mkdir`, its cache points to a drive that is not connected: set `npm_config_cache`
    to a folder on `C:` for that shell.
 2. **Until the lab day:** S1 to S12 of `docs/PRE_LAB_PLAN.md` are done; what is left there is by hand (H1 to H6). Faults found from now on

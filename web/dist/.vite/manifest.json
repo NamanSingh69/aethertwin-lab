@@ -92,7 +92,7 @@
     ]
   },
   "index.html": {
-    "file": "assets/index-9cWzpGT2.js",
+    "file": "assets/index-CBXXVfy2.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -121,7 +121,7 @@
     "isDynamicEntry": true
   },
   "src/components/changes/ChangePanel.tsx": {
-    "file": "assets/ChangePanel-CLJiBa8z.js",
+    "file": "assets/ChangePanel-BO9RV6xL.js",
     "name": "ChangePanel",
     "src": "src/components/changes/ChangePanel.tsx",
     "isDynamicEntry": true,
@@ -163,7 +163,7 @@
     ]
   },
   "src/tour/Tour.tsx": {
-    "file": "assets/Tour-SUcNyRJt.js",
+    "file": "assets/Tour-GBVhF3bB.js",
     "name": "Tour",
     "src": "src/tour/Tour.tsx",
     "isDynamicEntry": true,

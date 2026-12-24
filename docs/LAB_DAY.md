@@ -359,7 +359,8 @@ back, plus 2 s; bring the laptop closer. The map has to guess any distance pushe
 - `KEEP`: go on with the recording check.
 - `KEEP PART`: data stopped, or a gap came, after a first stretch that is good and at least 2 minutes long. Record again if there is time. If
   there is not, this counts as go, whatever the recording check says about the gap: at the build command of step 7 type `e` in the guide
-  and add the `--until-seconds N` it prints. That map ends on the way, so its start-to-end distance in step 7 may be large; the
+  and add the `--until-seconds N` it prints. `--input` must name this recording: if you recorded again since, type `e` once more and go
+  back to it, for example `commissioning_jan27_2 => commissioning_jan27`. That map ends on the way, so its start-to-end distance in step 7 may be large; the
   cart still parks on the start mark in step 8.
 - `RECORD AGAIN`: do it now. It says why.
 - A `LOOK AT` line about a jump or about sliding: record again if there is time, also after `KEEP`.
@@ -408,8 +409,8 @@ sees from the start mark.
 
 **Minutes:** 25
 
-About 13 minutes for a 600 s scan on this laptop (793 s on 24 December: parked, LiDAR-only).
-Calibrated was never timed at that length; from a short simulated push it may take 25 minutes or more. Use
+About 13 minutes for a 600 s scan on this laptop (793 s on 24 December: parked, LiDAR-only) and about 17 with the camera
+(1003 s on 25 December: SIMULATED, one 60 s lap repeated ten times; one run each). Use
 `hotspot_build.yaml` only: with one sweep per scan a rig that never moved drifted 13.7 m
 ([history](history/lab_2026-11.md)). A second build into the same `--output` overwrites it: use a new name.
 

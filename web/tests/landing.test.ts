@@ -124,6 +124,6 @@ describe("showcase landing page", () => {
 
   it("carries no inline script, style element or style attribute", () => {
     expect(html).not.toMatch(/<style|\sstyle=|\son\w+=/);
-    expect(html.match(/<script[^>]*>/g)).toEqual(['<script type="module" src="/src/landing/main.ts">']);
+    expect(html.match(/<script[^>]*>/gi)).toEqual(['<script type="module" src="/src/landing/main.ts">']);
   });
 });

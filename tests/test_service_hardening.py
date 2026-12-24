@@ -129,3 +129,17 @@ def test_gateway_reauthentication_is_single_flight(tmp_path):
     runtime._authenticate_once=login
     async def burst():await asyncio.gather(*(runtime._authenticate() for _ in range(5)))
     asyncio.run(burst());assert len(logins)==1
+
+
+def test_a_network_or_drive_path_is_never_looked_up(tmp_path,monkeypatch):
+    """On Windows only resolving \\\\server\\share already makes the laptop talk to that server."""
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    from command_center.service import create_app
+    (tmp_path/'index.html').write_text('x');(tmp_path/'a.glb').write_bytes(b'x');looked=[];real=Path.resolve
+    client=TestClient(create_app(asset_root=tmp_path,frontend_root=tmp_path))
+    monkeypatch.setattr(Path,'resolve',lambda self,*a,**k:(looked.append(str(self)),real(self,*a,**k))[1])
+    for path in ('///server/share/x.glb','/%5C%5Cserver%5Cshare%5Cx.glb','/C:/x.glb','//C:/x.glb','/%2F%2Fserver/share/x.glb'):
+        for root in ('http://testserver','http://testserver/api/v2/assets'):
+            assert client.get(root+path).status_code in (401,404),path
+    assert not [p for p in looked if 'server' in p or p[:2].upper()=='C:' and 'x.glb' in p and str(tmp_path) not in p],looked
