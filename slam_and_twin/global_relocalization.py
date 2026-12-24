@@ -231,6 +231,13 @@ PARKED_MIN_INLIER=.4                      # lower than the search's: the prior a
 PARKED_MARGIN=.05                         # another pose scoring this close to the best is a tie: refuse
 
 
+def parked_prior(twin):
+    """Where the parked cart is expected: on the mark, where the scan ended. A map of only the first stretch (--until-seconds)
+    ends somewhere on the way, so there it is the mark the scan began on."""
+    part=((getattr(twin,'report',None) or {}).get('commissioning') or {}).get('until_s') is not None
+    return np.asarray(twin.poses[0 if part else -1])
+
+
 def parked_fits(cloud,reference,evidence,prior):
     """ICP from every start in PARKED_STARTS: the distinct poses reached, best evidence (inlier - violation) first."""
     cloud=usable_returns(cloud);prior=np.asarray(prior,float);found=[]

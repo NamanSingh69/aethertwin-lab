@@ -15,7 +15,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from core.se3_math import transform_points
 from .icp_pose_graph import ICPReference,covariance_normals,prepare_reference
-from .global_relocalization import _settle,_voxel_first
+from .global_relocalization import _settle,_voxel_first,usable_returns
 
 
 @contextmanager
@@ -46,6 +46,9 @@ PAIR_SEEN=.45     # share of one place's points that must lie on the other's sur
 PAIR_GAIN=.05     # and laying them on each other again must raise that share by this much before it counts as a bend
 PASSING=.5        # a surface that this share of its own scan's looks saw away was only passing
 MOST_UNSEEN=20    # pieces of later surface in unseen places that are listed
+STATIONS=6        # places of a scan that are looked at, spread over the room
+PLACES=10         # with those spread over time: a path that comes back to its start may come back in the wrong place
+APART_M=.5        # m, places nearer to each other than this are one viewpoint
 MOVED_SIZE=.6     # a pair is one moved object when the smaller has at least this share of the larger's cells
 
 
@@ -110,6 +113,45 @@ def scan_bend(places,most_m=BENT_M,most_deg=BENT_DEG):
             bent|=off;worst=[max(worst[0],metres),max(worst[1],degrees)]
     parts,part_of=connected_components(linked) if ready else (0,np.zeros(0,int))
     return {'bent':bent,'worst_m':round(worst[0],3),'worst_deg':round(worst[1],2),'pairs':pairs,'places':len(places),'parts':int(parts),'part_of':part_of.tolist()}
+
+
+def _spread(positions,count):
+    """Indices of up to `count` places at least APART_M from each other, each the farthest from those before it."""
+    chosen=[0]
+    while len(chosen)<count:
+        gap=np.linalg.norm(positions[:,None]-positions[chosen],axis=2).min(1)
+        if gap.max()<APART_M:break
+        chosen.append(int(gap.argmax()))
+    return chosen
+
+
+def _places(positions):
+    """(indices of the places to check, how many of them are viewpoints of their own): spread over the room first, then over time."""
+    chosen=_spread(positions,STATIONS);viewpoints=len(chosen);count=len(positions)
+    if viewpoints>=3:chosen+=[k for k in dict.fromkeys(np.linspace(count-1,0,PLACES).round().astype(int).tolist()) if k not in chosen][:PLACES-viewpoints]
+    return chosen,viewpoints
+
+
+def map_bend(cloud,poses):
+    """scan_bend for a finished map: cloud(i) gives the returns of scan i in its own frame, poses[i] where that scan stood."""
+    poses=np.asarray(poses,float).reshape(-1,4,4);chosen,_=_places(poses[:,:3,3])
+    return scan_bend([(transform_points(poses[k],usable_returns(cloud(k))),poses[k][:3,3]) for k in chosen])
+
+
+def bend_unknown(bend):
+    """What the check for a bend could not see, or None. A scan from one place has nothing to compare and nothing to bend."""
+    if bend['bent'] or bend['places']<2 or bend['pairs'] and bend['parts']<2:return None
+    return (f"NOTE: a bend could NOT be ruled out: the places of the scan fall into {bend['parts']} parts that see too little in common to be compared. "
+        'Look at the map where they meet.')
+
+
+def bend_line(report):
+    """The warning of a build about its own bent map, or None (also for reports from before the check)."""
+    bend=(report.get('commissioning') or {}).get('bend')
+    if not bend:return None
+    if not bend['bent']:return bend_unknown(bend)
+    return (f"WARNING: this map is bent: places of the scan disagree by up to {bend['worst_m']:.2f} m / {bend['worst_deg']:.1f} deg about where the same walls are "
+        f"(limit {BENT_M:g} m / {BENT_DEG:g} deg). Do not use it for the live run; record the scan again, slower and in a shorter loop.")
 
 
 def _passing(groups,scan,origin,shape):

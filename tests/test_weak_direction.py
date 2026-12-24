@@ -43,3 +43,11 @@ def test_a_scan_that_saw_no_ceiling_is_free_to_slide_up_and_not_along_the_walls(
 
 
 def test_a_report_from_before_this_check_has_nothing_to_say():assert weak_direction_line({'commissioning':{}}) is None
+
+
+def test_sliding_costs_something_in_a_room_and_nothing_in_a_corridor():
+    from slam_and_twin.icp_pose_graph import HELD_GAIN,prepare_reference,slide_cost
+    def cost(size,boxes,seed=0,cut=9.):
+        rng=np.random.default_rng(seed);place=np.array([size[0]*.5,size[1]*.45,.2]);look=lambda p:(lambda q:q[q[:,2]+p[2]<cut])(np.concatenate([trials.sweep(rng,p,np.eye(3),size,boxes) for _ in range(4)]))
+        a,b=prepare_reference(look(place+[.1,.02,0]),.1),prepare_reference(look(place),.1);T,found=point_to_plane_icp(None,None,np.eye(4),voxel=.1,reference=a,source_reference=b);return slide_cost(a,b,T,found['weakest_axis'])
+    assert min(cost(*trials.make_room(s),seed=s) for s in range(400,404))>1.3*HELD_GAIN and cost(np.array([20.,2.2,2.7]),np.zeros((0,6)))<.8*HELD_GAIN and cost(*CORRIDOR)<.5*HELD_GAIN and cost(*ROOM,cut=2.3)<.2*HELD_GAIN

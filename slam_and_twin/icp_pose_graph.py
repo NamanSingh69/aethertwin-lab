@@ -140,6 +140,22 @@ def point_to_plane_icp(source,target,initial=None,max_distance=.45,iterations=30
         'normal_support':min(12,ref.input_count),'reliable_target_points':len(dst),'information_rank':rank}
 
 
+HELD_GAIN=.005  # m: real recordings cost .0069 and more, simulated corridors of 20 m .0032, of 30 m .0015, a view without ceiling .0002
+
+
+def slide_cost(reference,source,T,axis,step=.3,cap=.1):
+    """How much worse the fit (mean distance to the surfaces, m) gets when the source slides by `step` along `axis`, the easier way.
+
+    'weakest_direction' counts how few returns hold a direction. A real room with a wide ceiling has few and yet holds the scan,
+    a bare corridor does not: there the scan fits everywhere along it. This asks the fit itself."""
+    def cost(U):
+        p=transform_points(U,source.points);distance,index=reference.tree.query(p)
+        off=np.abs(np.einsum('ij,ij->i',p-reference.points[index],reference.normals[index]));off[distance>.45]=cap;return float(np.minimum(off,cap).mean())
+    moved=[]
+    for s in (-step,step):U=np.array(T,float);U[:3,3]+=s*np.asarray(axis,float);moved.append(cost(U))
+    return min(moved)-cost(T)
+
+
 class ICPPoseGraph:
     def __init__(self,voxel_size=.12,loop_distance=2.0,max_keyframes=100,reference_points=None,max_loop_candidates=3):
         if max_keyframes is not None and max_keyframes<2:raise ValueError("A pose graph window needs at least two keyframes")

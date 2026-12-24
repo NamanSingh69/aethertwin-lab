@@ -15,10 +15,12 @@ from core.contracts import Detection3D,OrientedGeofence3D,PlannedTrajectory,Twin
 from core.se3_math import transform_points,inverse,se3_log
 from ingestion.sensor_synchronizer import fuse_frame
 from ingestion.recorder_replayer import FrameRecorder
+from ingestion.background_io import WriteBehind,read_ahead
 from ingestion.self_mask import LidarSelfMask
 from slam_and_twin.imu_deskew import ContinuousTimeIMUDeskewer
 from slam_and_twin.icp_pose_graph import ICPPoseGraph,point_to_plane_icp,prepare_reference
 from slam_and_twin.static_twin_builder import StaticTwinBuilder
+from slam_and_twin.change_report import map_bend
 from slam_and_twin.spatial_diff_engine import SpatialDiffEngine
 from slam_and_twin.log_odds_octomap import SparseMultiReturnVoxelMap
 from slam_and_twin.tiled_map import DiskBackedVoxelMap
@@ -125,8 +127,8 @@ def _build_assets_into(frames,path,config,progress=print):
         initial_velocity=mapping.get('commissioning_initial_velocity'),storage_path=path,budgets=limits)
     accel_bias=imu_accel_bias(config)
     static=None
-    recorder=FrameRecorder(path/'commissioning',chunk_size=4,max_buffer_bytes=twin.budgets['frame_buffer_bytes'],
-        max_disk_bytes=twin.budgets['frame_disk_bytes'],metadata={'commissioning_raw_acquisitions':True})
+    recorder=WriteBehind(FrameRecorder(path/'commissioning',chunk_size=4,max_buffer_bytes=twin.budgets['frame_buffer_bytes'],
+        max_disk_bytes=twin.budgets['frame_disk_bytes'],metadata={'commissioning_raw_acquisitions':True},compression_level=1))
     provenance={'frame_count':0,'any_synthetic':False,'source_modes':set(),'sensor_ids':set(),'unknown_source_frames':0,'calibrations':{}}
     # The rig's own body is removed before reconstruction; the commissioning recording keeps every return.
     self_mask=LidarSelfMask.from_config(config)
@@ -141,7 +143,7 @@ def _build_assets_into(frames,path,config,progress=print):
         eta='' if not total else f", about {(total-count)/max(rate,1e-9)/60:.0f} min left"
         progress(f'Prepared {count}'+(f'/{total}' if total else '')+f' sweeps ({rate:.1f} sweeps/s{eta})')
     def raw_stream():
-        for raw in frames:
+        for raw in read_ahead(frames):
             sensor=str(raw.capabilities.sensor_id)
             if len(sensor)>512:raise ValueError('Sensor identity exceeds provenance metadata budget')
             synthetic=bool(raw.diagnostics.get('synthetic',False)) or sensor.lower().startswith('synthetic')
@@ -177,20 +179,23 @@ def _build_assets_into(frames,path,config,progress=print):
         height=mapping.get('lidar_height_m');twin.declared_lidar_height=None if height is None else float(height)
         if height is None:progress('Note: no mapping.lidar_height_m (--lidar-height). An upright L2 returns nothing below its horizon; if no floor is measured below the sensor the build stops at the floor fit.')
         if static_init and static_init.get('gravity_up_world') is not None:twin.gravity_up=np.asarray(static_init['gravity_up_world'],float)
+        twin.path_refine=bool(mapping.get('commissioning_path_refine',False))
         try:
             twin.build(merge_sweeps(stream,per_scan))
-            trajectory=trajectory_summary(twin.poses,gaps=twin.report['commissioning']['capture_gaps']);progress(trajectory['message'])
-            twin.report.setdefault('commissioning',{}).update(trajectory=trajectory,sweeps_per_scan=per_scan,imu_accel_bias=None if accel_bias is None else np.asarray(accel_bias,float).tolist(),imu_static_init=static_init)
+            trajectory=trajectory_summary(twin.poses,**({} if mapping.get('commissioning_max_step_m') is None else {'max_step_m':float(mapping['commissioning_max_step_m'])}),gaps=twin.report['commissioning']['capture_gaps']);progress(trajectory['message'])
+            bend=map_bend(lambda k:twin.prepared_frames[k].lidar_points,twin.poses);refined=twin.report['commissioning'].get('path_refine')
+            if refined:progress('Path correction: '+(f"moved scans by up to {refined['largest_shift_m']:.2f} m / {refined['largest_shift_deg']:.1f} deg ({refined['loops']} places seen again)" if refined['applied'] else f"not applied, {refined['reason']}"))
+            twin.report.setdefault('commissioning',{}).update(until_s=mapping.get('commissioning_until_s'),bend=bend,trajectory=trajectory,sweeps_per_scan=per_scan,imu_accel_bias=None if accel_bias is None else np.asarray(accel_bias,float).tolist(),imu_static_init=static_init)
         finally:recorder.close()
         tile_limits={key:twin.budgets[key] for key in ('tile_size','max_resident_tiles','max_resident_bytes','max_disk_bytes','sqlite_cache_bytes')}
         tile_limits.update(mapping.get('tile_budgets',{}))
         static=DiskBackedVoxelMap(path/'occupancy_tiles',config['planning']['resolution'],decay_rate=1.,max_age=float('inf'),**tile_limits)
-        uncalibrated_depth=0
-        for j,(frame,pose) in enumerate(zip(twin.prepared_frames,twin.poses)):
+        # A bring-up (uncalibrated) recording still yields a LiDAR-only twin; depth needs the extrinsic.
+        uncalibrated_depth=twin.uncalibrated_depth;prepared=twin.prepared_frames
+        if uncalibrated_depth and not provenance['calibrations']:prepared=prepared.without_images()
+        for j,(frame,pose) in enumerate(zip(read_ahead(prepared),twin.poses)):
             measured=replace(frame,sensor_pose_world=twin.floor_transform@pose)
-            if measured.depth is not None and measured.calibration is None:
-                # A bring-up (uncalibrated) recording still yields a LiDAR-only twin; depth needs the extrinsic.
-                measured=replace(measured,depth=None);uncalibrated_depth+=1
+            if measured.depth is not None and measured.calibration is None:measured=replace(measured,depth=None)
             progress(f'Carving prepared navigation observations: {j+1}/{len(twin.poses)}')
             integrate_commissioning_frame(static,measured,camera_stride=1)
         static.flush();grid,window=observed_planning_window(static,config['planning']);grid.save(path/'planning_grid.npz')

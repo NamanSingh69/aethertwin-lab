@@ -5,10 +5,11 @@
 
 Checks: CPU and GPU environments (CUDA really computes), branch clean and pushed, free disk for the day's recordings,
 profiles load, capture key and calibration files present (existence only; the key is never read), mains power,
-ESP32 serial port, no rehearsal lock or stray live/replay processes. Exit 0 all pass, 1 warnings, 2 a failure.
+free memory, Windows power mode, sleep on mains, the Mobile Hotspot and its band, ESP32 serial port, no rehearsal lock
+or stray live/replay processes. Settings are only read, never changed. Exit 0 all pass, 1 warnings, 2 a failure.
 """
 from __future__ import annotations
-import argparse,json,os,shutil,subprocess,sys
+import argparse,json,os,re,shutil,subprocess,sys
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -77,6 +78,92 @@ def check_power():
         '' if battery.power_plugged else 'plug the laptop in; the 30-minute run and builds need full GPU power')]
 
 
+NEED_MEMORY_GB=4.
+
+
+def unread(name,why,fix):return [result(name,'WARN',f'could not be read ({why})',fix)]
+
+
+def check_memory(available=None):
+    name,apps='Free memory','close other apps (browsers first)'
+    try:
+        if available is None:import psutil;free=psutil.virtual_memory().available/2**30
+        else:free=available()/2**30
+    except Exception as error:return unread(name,type(error).__name__,f'look in Task Manager > Performance > Memory and {apps}')
+    fix='' if free>=NEED_MEMORY_GB else f'{apps}; the twin build and the live run need about {NEED_MEMORY_GB:.0f} GB'
+    if free<2.5:fix=f'{apps} and look again before any build or live run: they are likely to run out of memory'
+    return [result(name,'PASS' if not fix else 'WARN',f'{free:.1f} GB available (want {NEED_MEMORY_GB:.0f} GB)',fix)]
+
+
+GUID=r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+OVERLAY_KEY=r'HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes'
+BEST_PERFORMANCE='ded574b5-45a0-4f42-8737-46345c09c238'
+POWER_MODES={'00000000-0000-0000-0000-000000000000':'Balanced','961cc777-2547-4f9d-8174-7d86181b8a7a':'Best power efficiency',
+             '3af9b8d9-7c97-431d-ad78-34a8bfea439f':'Better performance',BEST_PERFORMANCE:'Best performance'}
+FAST_PLANS=('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','e9a42b02-d5df-448d-aa00-03f14749eb61')  # High and Ultimate performance
+
+
+def check_power_mode(runner=None,windows=None):
+    name,fix='Power mode on mains','Settings > System > Power & battery > Power mode (plugged in): Best performance'
+    if not (WIN if windows is None else windows):return unread(name,'not Windows',fix)
+    try:
+        call=runner or run
+        code,text=call(['powercfg','/getactivescheme'],30);plan=re.search(rf'({GUID})\s*(?:\((.*)\))?',text) if code==0 else None
+        code,text=call(['reg','query',OVERLAY_KEY,'/v','ActiveOverlayAcPowerScheme'],30);mode=re.search(GUID,text) if code==0 else None
+        label=f'plan {plan.group(2) or plan.group(1)}' if plan else 'plan not read'
+        if plan and plan.group(1).lower() in FAST_PLANS:return [result(name,'PASS',label)]
+        if not mode:return unread(name,f'power mode; {label}',fix)
+        mode=mode.group(0).lower();good=mode==BEST_PERFORMANCE
+        return [result(name,'PASS' if good else 'WARN',f'{POWER_MODES.get(mode,mode)}; {label}','' if good else fix)]
+    except Exception as error:return unread(name,type(error).__name__,fix)
+
+
+def mains_seconds(call,subgroup,setting):
+    """The "on mains" value of one powercfg setting; the last two numbers printed are mains then battery, in any language."""
+    code,text=call(['powercfg','/query','SCHEME_CURRENT',subgroup,setting],30);values=re.findall(r'0x[0-9a-fA-F]+',text)
+    return int(values[-2],16) if code==0 and len(values)>=2 else None
+
+
+def after(seconds):return 'could not be read' if seconds is None else 'never' if not seconds else f'after {seconds/60:.0f} min'
+
+
+def check_sleep(runner=None,windows=None):
+    name,fix='Sleep on mains','Settings > System > Power & battery > Screen and sleep: plugged in, sleep Never (screen too)'
+    if not (WIN if windows is None else windows):return unread(name,'not Windows',fix)
+    try:
+        call=runner or run;sleep=mains_seconds(call,'SUB_SLEEP','STANDBYIDLE');screen=mains_seconds(call,'SUB_VIDEO','VIDEOIDLE')
+        detail=f'sleep {after(sleep)}, screen off {after(screen)}'
+        soon=sleep is not None and 0<sleep<=3600
+        status='WARN' if soon or sleep is None or screen is None else 'PASS'
+        return [result(name,status,detail,fix if status=='WARN' else '')]
+    except Exception as error:return unread(name,type(error).__name__,fix)
+
+
+# Reads the state and the band only: the same object holds the network name and passphrase, which are never asked for.
+HOTSPOT_SCRIPT="""$ErrorActionPreference='Stop'
+$net=[Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime]
+$tether=[Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager,Windows.Networking.NetworkOperators,ContentType=WindowsRuntime]
+$profile=$net::GetInternetConnectionProfile()
+if($null -eq $profile){$profile=@($net::GetConnectionProfiles())[0]}
+$manager=$tether::CreateFromConnectionProfile($profile)
+'state='+$manager.TetheringOperationalState
+'band='+$manager.GetCurrentAccessPointConfiguration().Band"""
+
+
+def check_hotspot(runner=None,windows=None):
+    name,fix='Mobile Hotspot','Settings > Network & internet > Mobile hotspot: On, and in its properties choose the 5 GHz band'
+    if not (WIN if windows is None else windows):return unread(name,'not Windows',fix)
+    try:
+        code,text=(runner or run)(['powershell','-NoProfile','-NonInteractive','-Command',HOTSPOT_SCRIPT],60)
+        seen=dict(re.findall(r'^(state|band)=(\w+)\s*$',text,re.M)) if code==0 else {}
+        state,band=seen.get('state'),seen.get('band')
+        if state is None:return unread(name,'no answer from Windows',fix)
+        if state!='On':return [result(name,'WARN','off' if state=='Off' else f'state {state}',fix)]
+        label={'FiveGigahertz':'5 GHz','TwoPointFourGigahertz':'2.4 GHz','SixGigahertz':'6 GHz','Auto':'Auto (the band in use is not reported)'}.get(band,'could not be read')
+        return [result(name,'PASS' if band=='FiveGigahertz' else 'WARN',f'on; band {label}','' if band=='FiveGigahertz' else fix)]
+    except Exception as error:return unread(name,type(error).__name__,fix)
+
+
 def check_serial(port='COM8'):
     try:import serial.tools.list_ports as list_ports;ports=[p.device for p in list_ports.comports()]
     except Exception as error:return [result('ESP32 status board','WARN',f'cannot list ports ({type(error).__name__})')]
@@ -102,7 +189,8 @@ def check_rehearsals():
         'stop only processes you started, by PID (taskkill /T /PID <pid>)' if live else '')]
 
 
-CHECKS=(check_envs,check_git,check_disk,check_config,check_power,check_serial,check_rehearsals)
+CHECKS=(check_envs,check_git,check_disk,check_memory,check_config,check_power,check_power_mode,check_sleep,check_hotspot,check_serial,
+        check_rehearsals)
 
 
 def main(argv=None):

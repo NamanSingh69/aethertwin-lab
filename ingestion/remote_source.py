@@ -417,6 +417,7 @@ class IdentityMismatch(ValueError):
 
 class RemoteSensorSource:
     """``LiveSensorSource`` contract over the raw-sensor transport."""
+    reader_class=RemoteL2Reader
     def __init__(self,config,root=Path('.'),*,key=None):
         from .live_source import load_measured_calibration
         from .lidar_l2_driver import LidarL2Driver
@@ -439,23 +440,31 @@ class RemoteSensorSource:
         self.sync_retries=int(config.get('capture_sync_retries',4));self.sync_timeouts=0
         # A recording can wait out a stream that stops while the link and the other streams stay up (0: only the retries above).
         self.max_stream_gap=float(config.get('capture_max_stream_gap_seconds',0.))
-        self.reader=RemoteL2Reader(config.get('capture_receiver_packets',50000),config.get('capture_receiver_bytes',64*1024*1024))
+        self.reader=self.reader_class(config.get('capture_receiver_packets',50000),config.get('capture_receiver_bytes',64*1024*1024))
         self.lidar=LidarL2Driver(reader=self.reader,clock_offset=0.,timeout=float(config.get('capture_lidar_timeout_seconds',1.)),
             transport='Pi capture node: authenticated TCP raw-sensor transport (Unitree SDK UDP on the node)',
             clock_domain='node monotonic clock mapped to host monotonic by ping exchange')
+        self._connect(config,data,root,key)
+
+    def _client_options(self,config,data):
+        """How received messages are decoded and handed on: the same for the live link and a recovered Pi copy."""
+        return {'on_packet':self.reader.push,'on_camera':self._on_camera,'on_segment':self._on_segment,'verify_identity':self._verify,
+                'camera_size':expected_camera_size(config,data),'camera_strict':not self.bringup,
+                'gap_segment_seconds':config.get('capture_gap_segment_seconds',1.),'gap_segments':self.max_stream_gap>0}
+
+    def _connect(self,config,data,root,key):
+        """The network side: key, client and first session (tools/recover_spool.py reads files here instead)."""
         if key is None:
             key_path=Path(config.get('capture_key_file','config/capture_node.key'));key_path=key_path if key_path.is_absolute() else Path(root)/key_path
             key=rt.load_key(key_path)
         host=config.get('capture_host','192.168.1.2')
         # The hotspot profile leaves it empty: the Pi's DHCP lease is only known once it has joined.
         if not host:raise ValueError("live.capture_host is empty: pass the Pi's address with --capture-host (hotspot: the 192.168.137.x lease shown under the hotspot's connected devices)")
-        self.client=RawSensorClient(host,config.get('capture_port',7600),key,
-            on_packet=self.reader.push,on_camera=self._on_camera,on_segment=self._on_segment,verify_identity=self._verify,
+        self.client=RawSensorClient(host,config.get('capture_port',7600),key,**self._client_options(config,data),
             ping_interval=config.get('capture_ping_interval_seconds',.5),stall_seconds=config.get('capture_stall_seconds',3.),
             connect_timeout=config.get('capture_connect_timeout_seconds',5.),reconnect=config.get('capture_reconnect',True),
-            clock_jump_seconds=config.get('capture_clock_jump_seconds',.02),camera_size=expected_camera_size(config,data),camera_strict=not self.bringup,
-            future_tolerance_seconds=config.get('capture_future_tolerance_seconds',.05),
-            gap_segment_seconds=config.get('capture_gap_segment_seconds',1.),gap_segments=self.max_stream_gap>0).start()
+            clock_jump_seconds=config.get('capture_clock_jump_seconds',.02),
+            future_tolerance_seconds=config.get('capture_future_tolerance_seconds',.05)).start()
         if not self.client.connected_event.wait(float(config.get('capture_initial_wait_seconds',15.))) or self.client.fatal is not None:
             error=self.client.fatal or TimeoutError(f'No capture node at {self.client.host}:{self.client.port} ({self.client.last_error})')
             self.client.close();raise RuntimeError(f'Raw-sensor transport unavailable: {error}') from error

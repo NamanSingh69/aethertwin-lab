@@ -77,9 +77,60 @@ processed (about 4.7 a second). The extra power draw was not measured in this ru
 setting). It shows that the laptop GPU's low power state between frames costs about 40 ms a frame; the owner's power
 setting should recover this without the extra load.
 
+## `live_parked_replay_2026-12-24_10min.json` (commit 313472c, `--device cuda`, replay of `self_mask_parked`)
+
+Repeated after the last change to the live start. 10 minutes, 0 frame errors, no reconnects, localization valid at the end; p50 82 ms, p95 114 ms
+(23 December: 125 and 175 ms with the laptop short of memory, so the difference is not a speed-up).
+
 ## `live_parked_replay_2026-12-23_10min.json` (commit 4e7f7bf, `--device cuda`, replay of `self_mask_parked`)
 
 600.9 s to the end: 7,180 sweeps received, no frame error, no reconnect, nothing missing in transport, start accepted (3.7 mm,
 0.42 deg). Processing p50 125 ms, p95 175 ms (target 35 ms: not met). The laptop had 0.6 to 1.2 GB of free RAM and Windows had
 moved most of the service out of memory (RSS 1.6 GB falling to 0.13 GB), so neither the times nor the RSS say how it runs on
 a laptop with room, and RSS cannot show a leak here. An earlier 355 s run the same day had p50 89 ms.
+
+## The whole lab day, 24 December 2026 (`day_*_2026-12-24.json`)
+
+`tools/rehearse_day.py` lets `tools/lab_guide.py` run every command of `docs/LAB_DAY.md` on this laptop. The Pi is
+`tools/replay_capture_node.py` on loopback. **What was not real:** the push and the parked cart of the live run are SYNTHETIC (made from the real
+room of a parked recording), the calibration board is simulated, spans and walk lines are made up. Recordings were cut to 57 s, live runs
+to 85 s. Nothing here says that the rig works, or how accurate anything is.
+
+| Path | Commands | Run | Only listed (they talk to the Pi) | Scored through `score_session.py` instead | Time |
+|---|---|---|---|---|---|
+| LiDAR-only | 54 | 35 | 11 | 8 | 24 min |
+| Calibrated (simulated board) | 57 | 36 | 13 | 8 | 30 min |
+
+Both reached the end. Both live starts of each path were accepted without a refusal; 53 to 57 ms a frame LiDAR-only, 80 to 86 ms calibrated.
+
+| Command | Seconds (LiDAR-only / calibrated), other programs running |
+|---|---|
+| Quick check of a 57 s push | 16 / 24 |
+| Recording check of it | 9 / 14 |
+| Build of the twin from it | 74 / 154 |
+| `score_session.py` (110 s of data scored) | 499 / 752 |
+
+**`score_session.py` needs about 4 s for each second of recording:** the full session's 930 s will take about an hour (calculated).
+
+Exit codes other than 0 that were not faults of the software: preflight said FAIL because the rehearsal ran in a work copy without the Python
+environments and the key; the recording check failed the simulated board, which has no normal IMU and camera stream; the target-free
+calibration called its own estimate inconsistent (two halves of the recording 37 mm apart) and is only a second opinion.
+
+**Planted faults** (`day_faults_2026-12-24.json`): each did what the runbook says.
+
+| Fault | Seen |
+|---|---|
+| Link lost for some seconds | recording went on in a second segment; quick check: record again |
+| LiDAR silent for 9.6 s | the gap is in the report; quick check: record again |
+| Disk budget used up | recording stopped, exit 1 |
+| Live run with the map of another place | refused with the reason, gave up after 5 attempts, never localized |
+
+**A scan cut short, used all the same** (24 December, separate run): the map was built from the first 35 s of the simulated push
+(`--until-seconds 35`), so it ends 8.4 m from the start mark. The live run looked for the cart on the mark and found it at the first try; 67 ms a frame.
+
+**Faults the rehearsal found, all corrected the same day**
+
+- The quick check took one lost LiDAR sweep (0.09 s) for a silent LiDAR and refused a good push.
+- A full disk was reported as "could not keep up", which sends people looking for a slow laptop.
+- `robocopy` retries a locked file a million times by default; the runbook now limits it.
+- The first run tried to start the live view 4.7 m from the mark, by a mistake in the rehearsal itself; it was refused, correctly.

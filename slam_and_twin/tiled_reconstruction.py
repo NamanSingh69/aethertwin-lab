@@ -8,6 +8,10 @@ import cv2
 from scipy.spatial import cKDTree
 from core.se3_math import transform_points,inverse
 from .tiled_map import DiskTileStore,MapBudgetExceeded
+from ingestion.background_io import read_ahead
+
+
+TILES_AT_ONCE=16  # TSDF tiles fused in one pass over the frames; each takes about 4 MB while it is open
 
 
 class DiskPointCloud:
@@ -153,7 +157,7 @@ def reconstruct_tsdf_tiles(frames,poses,floor_transform,path,voxel_size,rectify,
     rgbd_frames=0
     try:
         # Index actual depth samples. Neighbor tiles cover the truncation band.
-        for index,frame in enumerate(frames):
+        for index,frame in enumerate(read_ahead(frames)):
             if frame.depth is None or frame.rgb is None or frame.calibration is None:continue
             rgbd_frames+=1;calibration=frame.calibration
             capture=calibration.T_lidar_camera if frame.camera_pose_in_lidar is None else frame.camera_pose_in_lidar
@@ -171,20 +175,33 @@ def reconstruct_tsdf_tiles(frames,poses,floor_transform,path,voxel_size,rectify,
             with connection:connection.executemany('INSERT OR IGNORE INTO observations VALUES (?,?,?,?)',((*map(int,tile),index) for tile in tiles))
         preview=o3d.geometry.TriangleMesh();mesh_bytes=0;tile_count=0;total_vertices=0;total_triangles=0;rectified_frames=0
         # Keep only a bounded preview. Every nonempty tile is also saved intact.
-        for (x,y,z) in connection.execute('SELECT DISTINCT x,y,z FROM observations ORDER BY x,y,z'):
-            tile=np.array([x,y,z]);origin=tile*length
-            volume=o3d.pipelines.integration.UniformTSDFVolume(length=length,resolution=resolution,sdf_trunc=trunc,
-                color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8,origin=origin.astype(float))
-            for (index,) in connection.execute('SELECT frame FROM observations WHERE x=? AND y=? AND z=? ORDER BY frame',(x,y,z)):
-                frame=frames[index];rgb,depth,information=rectify(frame.rgb,frame.depth,frame.calibration)
-                if information['rectified']:rectified_frames+=1
+        tiles=connection.execute('SELECT DISTINCT x,y,z FROM observations ORDER BY x,y,z').fetchall()
+        def volumes(group):
+            """The fused volumes of a few tiles from one pass over their frames; each tile still gets its frames in order."""
+            nonlocal rectified_frames
+            fused={tile:o3d.pipelines.integration.UniformTSDFVolume(length=length,resolution=resolution,sdf_trunc=trunc,
+                color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8,origin=(np.array(tile)*length).astype(float)) for tile in group}
+            wanted={}
+            for tile in group:
+                for (index,) in connection.execute('SELECT frame FROM observations WHERE x=? AND y=? AND z=? ORDER BY frame',tile):wanted.setdefault(index,[]).append(tile)
+            def needed():
+                if 3*len(wanted)>len(frames):yield from ((i,frame) for i,frame in enumerate(frames) if i in wanted)
+                else:yield from ((i,frames[i]) for i in sorted(wanted))
+            for index,frame in read_ahead(needed()):
+                rgb,depth,information=rectify(frame.rgb,frame.depth,frame.calibration)
+                if information['rectified']:rectified_frames+=len(wanted[index])
                 K=frame.calibration.K;h,w=depth.shape
                 intrinsic=o3d.camera.PinholeCameraIntrinsic(w,h,K[0,0],K[1,1],K[0,2],K[1,2])
                 capture=frame.calibration.T_lidar_camera if frame.camera_pose_in_lidar is None else frame.camera_pose_in_lidar
                 camera=floor_transform@poses[index]@capture
                 rgbd=o3d.geometry.RGBDImage.create_from_color_and_depth(o3d.geometry.Image(rgb),o3d.geometry.Image(depth),depth_scale=1.,depth_trunc=6.,convert_rgb_to_intensity=False)
-                volume.integrate(rgbd,intrinsic,inverse(camera))
-            mesh=volume.extract_triangle_mesh();del volume
+                for tile in wanted[index]:fused[tile].integrate(rgbd,intrinsic,inverse(camera))
+            return fused
+        fused={}
+        for number,(x,y,z) in enumerate(tiles):
+            if number%TILES_AT_ONCE==0:fused=volumes(tiles[number:number+TILES_AT_ONCE])
+            tile=np.array([x,y,z]);origin=tile*length
+            mesh=fused.pop((x,y,z)).extract_triangle_mesh()
             if not len(mesh.triangles):continue
             mesh.compute_vertex_normals();name=f'tile_{x}_{y}_{z}.ply';target=path/name
             o3d.io.write_triangle_mesh(str(target),mesh);size=target.stat().st_size

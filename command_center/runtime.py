@@ -155,7 +155,8 @@ class BrowserRuntime:
                 cfg['planning']['start']=None;cfg['planning']['goal']=None;cfg['geofences']=cfg.get('geofences',[])
                 # A last-station pose is a visible initialization prior only;
                 # constrained measured-map ICP must still validate its overlap.
-                cfg['live'].setdefault('initial_pose_world',np.asarray(twin.poses[-1]).tolist())
+                from slam_and_twin.global_relocalization import parked_prior
+                cfg['live'].setdefault('initial_pose_world',parked_prior(twin).tolist())
             cfg['mapping']['runtime_cache_root']=str(self.output/'.runtime_cache')
             pipeline=LabPipeline(cfg,self.checkpoint,twin,static,grid,mobile)
             from core.resources import freeze_startup_heap

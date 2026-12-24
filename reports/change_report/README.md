@@ -128,6 +128,11 @@ a drifted path does. The limit is 0.17 m or 2 degrees: straight scans of the tun
 limit cannot be much tighter. One simulated moving recording built with the hotspot build profile (SYNTHETIC, whole pipeline)
 was refused at 0.20 m; its path really is 0.22 m off, and with the true poses the check reads 0.04 m.
 
+That bend is explained since 24 December: the builder joins each scan only to its last 32, so on the way back it never uses the
+places it saw at the start, and small errors add up. `slam_and_twin/path_refine.py` now registers places far apart in time to each
+other and settles the whole path (on in the hotspot build profile). The same recording then ends 1 cm from the truth instead of 20,
+at most 6 cm off on the way, and passes the check (SYNTHETIC).
+
 Rooms 460-479 were meant for this table. The first run on them showed two faults with later scans that go on through a door:
 straight ones were called bent (the two faces of a wall were laid on each other), and room 466 was laid down 4.3 m wrong with 5 false
 changes. The first run also accepted one bent scan behind a door with 4 false changes. The two faults were corrected, so the table

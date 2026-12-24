@@ -1,0 +1,408 @@
+{
+ "label": "REHEARSAL on recorded and simulated data, not a lab result",
+ "path": "calibrated",
+ "seconds_cap": 57.0,
+ "rows": [
+  {
+   "step": "1",
+   "command": "New-Item -ItemType Directory -Force reports\\lab_jan27",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 0.5
+  },
+  {
+   "step": "1",
+   "command": ".venv\\Scripts\\python.exe tools/lab_preflight.py --json reports/lab_jan27/preflight.json",
+   "how": "ran",
+   "exit": 2,
+   "seconds": 1.5
+  },
+  {
+   "step": "1",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py find",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "1",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py push",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "1",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py node restart",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "1",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py status",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "1",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py check --stop-node --seconds 20",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "1",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py record cable_check_jan27 --duration 60",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 62.8
+  },
+  {
+   "step": "2",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py check --stop-node --seconds 20",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "4",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py record self_mask_jan27 --duration 300 --motion stationary",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 63.0
+  },
+  {
+   "step": "4",
+   "command": ".venv\\Scripts\\python.exe tools/recording_qa.py $env:USERPROFILE\\aethertwin_rec\\self_mask_jan27 --purpose self_mask",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 17.2
+  },
+  {
+   "step": "4",
+   "command": ".venv\\Scripts\\python.exe tools/suggest_self_mask.py $env:USERPROFILE\\aethertwin_rec\\self_mask_jan27 --lidar-height 0.09 --robot-size 0.23 0.15 0.3 --lidar-offset -0.03 0.0 --output reports/lab_jan27/self_mask_suggestion.json",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 13.1
+  },
+  {
+   "step": "4",
+   "command": ".venv\\Scripts\\python.exe tools/imu_bias_from_recording.py $env:USERPROFILE\\aethertwin_rec\\self_mask_jan27 --output reports/lab_jan27/imu_bias_mounted.json",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 11.3
+  },
+  {
+   "step": "4",
+   "command": ".venv\\Scripts\\python.exe tools/targetless_extrinsics.py $env:USERPROFILE\\aethertwin_rec\\self_mask_jan27 --initial-guess=\"0.13,0.0,-0.04\" --output reports/lab_jan27/targetless.json",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 53.4
+  },
+  {
+   "step": "5",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py node restart",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "5",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py record calib_board_jan27 --duration 420 --motion stationary",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 14.8
+  },
+  {
+   "step": "5",
+   "command": ".venv\\Scripts\\python.exe tools/recording_qa.py $env:USERPROFILE\\aethertwin_rec\\calib_board_jan27 --purpose calibration --target holes",
+   "how": "ran",
+   "exit": 2,
+   "seconds": 3.7
+  },
+  {
+   "step": "5",
+   "command": ".venv\\Scripts\\python.exe tools/calibrate_rig.py $env:USERPROFILE\\aethertwin_rec\\calib_board_jan27 --target holes --initial-guess=\"0.13,0.0,-0.04\" --output config/calibration_extrinsics_640x400.json",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 17.5
+  },
+  {
+   "step": "5",
+   "command": "PI=labpi@127.0.0.1 bash deployment/lab/lab_sync.sh push-secret config/calibration_extrinsics_640x400.json",
+   "how": "not rehearsed: copies to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "5",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py node restart --live",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "5",
+   "command": ".venv\\Scripts\\python.exe tools/targetless_extrinsics.py $env:USERPROFILE\\aethertwin_rec\\self_mask_jan27 --initial-guess=\"0.13,0.0,-0.04\" --compare config/calibration_extrinsics_640x400.json --output reports/lab_jan27/targetless_compare.json",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 56.7
+  },
+  {
+   "step": "6",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py node restart --live",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "6",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py record commissioning_jan27 --duration 600 --motion mobile --live",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 62.7
+  },
+  {
+   "step": "6",
+   "command": ".venv\\Scripts\\python.exe tools/quick_scan_check.py $env:USERPROFILE\\aethertwin_rec\\commissioning_jan27",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 24.2
+  },
+  {
+   "step": "6",
+   "command": ".venv\\Scripts\\python.exe tools/recording_qa.py $env:USERPROFILE\\aethertwin_rec\\commissioning_jan27 --purpose commissioning",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 14.1
+  },
+  {
+   "step": "7",
+   "command": ".venv\\Scripts\\python.exe main.py --mode build-twin --config config/profiles/hotspot_build.yaml --input $env:USERPROFILE\\aethertwin_rec\\commissioning_jan27 --output $env:USERPROFILE\\aethertwin_twin_jan27 --lidar-height 0.09",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 154.2
+  },
+  {
+   "step": "7",
+   "command": "(Get-Content $env:USERPROFILE\\aethertwin_twin_jan27\\bundle_manifest.json | ConvertFrom-Json).source_provenance",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 0.4
+  },
+  {
+   "step": "7",
+   "command": "(Get-Content $env:USERPROFILE\\aethertwin_twin_jan27\\reconstruction.json | ConvertFrom-Json).floor_fit",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 0.4
+  },
+  {
+   "step": "7",
+   "command": "(Get-Content $env:USERPROFILE\\aethertwin_twin_jan27\\reconstruction.json | ConvertFrom-Json).commissioning.gap_join_warning",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 0.5
+  },
+  {
+   "step": "8",
+   "command": ".venv-gpu\\Scripts\\python.exe -m command_center --mode live --config config/profiles/hotspot.yaml --twin $env:USERPROFILE\\aethertwin_twin_jan27 --capture-host 127.0.0.1 --device cuda --parked --port 8090 --duration 900 --output artifacts/jan27_parked --open-browser",
+   "how": "ran 85.5 s; localized at the end: True; events: 0; 86 ms a frame",
+   "exit": 0,
+   "seconds": 106.1
+  },
+  {
+   "step": "9",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py record walks_jan27 --duration 360 --motion stationary --live",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 62.6
+  },
+  {
+   "step": "9",
+   "command": ".venv\\Scripts\\python.exe tools/recording_qa.py $env:USERPROFILE\\aethertwin_rec\\walks_jan27 --purpose stationary",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 14.2
+  },
+  {
+   "step": "10",
+   "command": ".venv-gpu\\Scripts\\python.exe -m command_center --mode live --config config/profiles/hotspot.yaml --twin $env:USERPROFILE\\aethertwin_twin_jan27 --capture-host 127.0.0.1 --device cuda --parked --port 8090 --duration 1800 --output artifacts/jan27_run30 --open-browser",
+   "how": "ran 85.5 s; localized at the end: True; events: 0; 80 ms a frame",
+   "exit": 0,
+   "seconds": 101.1
+  },
+  {
+   "step": "11",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py status",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "11",
+   "command": "(Get-Content artifacts\\jan27_run30\\progress.json | ConvertFrom-Json) | Select-Object frames, wall_seconds, dropped_snapshots, processing_latency_ms, rss_mb | Format-List",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 0.5
+  },
+  {
+   "step": "12",
+   "command": "robocopy $env:USERPROFILE\\aethertwin_rec <DRIVE>\\aethertwin_backup\\2027-01\\aethertwin_rec /E /R:2 /W:5",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 2.4
+  },
+  {
+   "step": "12",
+   "command": "robocopy $env:USERPROFILE\\aethertwin_rec <DRIVE>\\aethertwin_backup\\2027-01\\aethertwin_rec /E /L /R:2 /W:5",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 0.2
+  },
+  {
+   "step": "12",
+   "command": "robocopy $env:USERPROFILE\\aethertwin_twin_jan27 <DRIVE>\\aethertwin_backup\\2027-01\\aethertwin_twin_jan27 /E /R:2 /W:5",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 0.5
+  },
+  {
+   "step": "12",
+   "command": "robocopy reports\\lab_jan27 <DRIVE>\\aethertwin_backup\\2027-01\\reports_lab_jan27 /E /R:2 /W:5",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 0.2
+  },
+  {
+   "step": "12",
+   "command": "robocopy artifacts\\jan27_run30 <DRIVE>\\aethertwin_backup\\2027-01\\jan27_run30 /E /R:2 /W:5",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 0.3
+  },
+  {
+   "step": "12",
+   "command": "robocopy config <DRIVE>\\aethertwin_backup\\2027-01\\config calibration_extrinsics_640x400.json /R:2 /W:5",
+   "how": "ran",
+   "exit": 1,
+   "seconds": 0.2
+  },
+  {
+   "step": "12",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py evidence",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "12",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py shutdown",
+   "how": "not rehearsed: talks to the Pi",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_landmarks.py --spans reports/lab_jan27/spans.csv --points reports/lab_jan27/points.txt --twin $env:USERPROFILE\\aethertwin_twin_jan27 --output reports/lab_jan27/landmarks.json --markdown reports/lab_jan27/landmarks.md",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 1.6
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_tracks.py --recording $env:USERPROFILE\\aethertwin_rec\\self_mask_jan27 --twin $env:USERPROFILE\\aethertwin_twin_jan27 --mode empty --seconds 300 --output reports/lab_jan27/tracks_empty_parked.json",
+   "how": "not run on its own: score_session.py runs the same scores below",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_tracks.py --recording $env:USERPROFILE\\aethertwin_rec\\walks_jan27 --twin $env:USERPROFILE\\aethertwin_twin_jan27 --mode empty --start-s 0 --seconds 60 --output reports/lab_jan27/tracks_empty.json",
+   "how": "not run on its own: score_session.py runs the same scores below",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_tracks.py --recording $env:USERPROFILE\\aethertwin_rec\\walks_jan27 --twin $env:USERPROFILE\\aethertwin_twin_jan27 --mode walk --start-s 60 --seconds 120 --line=\"-1.0,2.0,4.0,2.0\" --output reports/lab_jan27/tracks_walk.json",
+   "how": "not run on its own: score_session.py runs the same scores below",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_tracks.py --recording $env:USERPROFILE\\aethertwin_rec\\walks_jan27 --twin $env:USERPROFILE\\aethertwin_twin_jan27 --mode crossing --start-s 180 --seconds 90 --line=\"1.0,0.0,1.0,4.0\" --output reports/lab_jan27/tracks_crossing.json",
+   "how": "not run on its own: score_session.py runs the same scores below",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_tracks.py --recording $env:USERPROFILE\\aethertwin_rec\\walks_jan27 --twin $env:USERPROFILE\\aethertwin_twin_jan27 --mode radial --start-s 270 --seconds 90 --output reports/lab_jan27/tracks_radial.json",
+   "how": "not run on its own: score_session.py runs the same scores below",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_tracks.py --config config/profiles/hotspot_stable_people.yaml --recording $env:USERPROFILE\\aethertwin_rec\\walks_jan27 --twin $env:USERPROFILE\\aethertwin_twin_jan27 --mode empty --start-s 0 --seconds 60 --output reports/lab_jan27/tracks_empty_stable.json",
+   "how": "not run on its own: score_session.py runs the same scores below",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_tracks.py --config config/profiles/hotspot_stable_people.yaml --recording $env:USERPROFILE\\aethertwin_rec\\walks_jan27 --twin $env:USERPROFILE\\aethertwin_twin_jan27 --mode walk --start-s 60 --seconds 120 --line=\"-1.0,2.0,4.0,2.0\" --output reports/lab_jan27/tracks_walk_stable.json",
+   "how": "not run on its own: score_session.py runs the same scores below",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_tracks.py --config config/profiles/hotspot_stable_people.yaml --recording $env:USERPROFILE\\aethertwin_rec\\walks_jan27 --twin $env:USERPROFILE\\aethertwin_twin_jan27 --mode crossing --start-s 180 --seconds 90 --line=\"1.0,0.0,1.0,4.0\" --output reports/lab_jan27/tracks_crossing_stable.json",
+   "how": "not run on its own: score_session.py runs the same scores below",
+   "exit": 0,
+   "seconds": 0.0
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_session.py --example reports/lab_jan27/session.json",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 0.4
+  },
+  {
+   "step": "A",
+   "command": ".venv\\Scripts\\python.exe tools/score_session.py reports/lab_jan27/session.json",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 752.3
+  },
+  {
+   "step": "S",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py record change_before_jan27 --duration 120 --motion stationary",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 62.8
+  },
+  {
+   "step": "S",
+   "command": ".venv\\Scripts\\python.exe tools/rig.py record change_after_jan27 --duration 120 --motion stationary",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 62.3
+  },
+  {
+   "step": "S",
+   "command": ".venv\\Scripts\\python.exe tools/change_report.py $env:USERPROFILE\\aethertwin_rec\\change_before_jan27 $env:USERPROFILE\\aethertwin_rec\\change_after_jan27 --lidar-height 0.09 --output reports/change_report/jan27_parked",
+   "how": "ran",
+   "exit": 0,
+   "seconds": 44.5
+  }
+ ],
+ "date": "2026-12-24",
+ "machine": "i9-13900H / RTX 4070 laptop, other programs running"
+}

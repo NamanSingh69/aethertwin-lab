@@ -7,10 +7,12 @@ import numpy as np
 import open3d as o3d
 import cv2
 from core.se3_math import transform_points,inverse,so3_exp
-from .icp_pose_graph import as_cloud,ICPPoseGraph,point_to_plane_icp,global_registration
+from .icp_pose_graph import HELD_GAIN,slide_cost,as_cloud,ICPPoseGraph,point_to_plane_icp,global_registration
 from .global_relocalization import gap_join,_voxel_first
 from .imu_deskew import ContinuousTimeIMUDeskewer
+from .path_refine import refine_path
 from ingestion.recorder_replayer import FrameRecorder,FrameReplaySequence,frame_nbytes
+from ingestion.background_io import WriteBehind,read_ahead
 from .tiled_reconstruction import DiskPointCloud,TSDFTileArchive,reconstruct_tsdf_tiles
 
 
@@ -158,6 +160,10 @@ class StaticTwinBuilder:
         self.accel_bias=None if accel_bias is None else np.asarray(accel_bias,float).copy()
         # Floor fallback inputs (fit_floor_transform): tape-measured LiDAR height and gravity up in the build's world.
         self.declared_lidar_height=None;self.gravity_up=None
+        # Whole-path correction after the last scan (mapping.commissioning_path_refine): off unless the profile asks for it.
+        self.path_refine=False
+        # Only the path, no map: for a quick verdict on a fresh scan (tools/quick_scan_check.py). The scans are not kept.
+        self.path_only=False;self.path_clouds=[]
         velocity=None if initial_velocity is None else np.asarray(initial_velocity,dtype=float)
         if velocity is not None and (velocity.shape!=(3,) or not np.isfinite(velocity).all()):raise ValueError('Initial velocity prior must be a finite world-frame 3-vector')
         self.initial_velocity=None if velocity is None else velocity.copy();self.commissioning_mode=commissioning_mode;self.prepared_frames=()
@@ -176,7 +182,7 @@ class StaticTwinBuilder:
         self.voxel_size=float(voxel_size);self.poisson_depth=int(poisson_depth);self.points=np.empty((0,3));self.mesh=o3d.geometry.TriangleMesh()
         self.poisson_mesh=o3d.geometry.TriangleMesh();self.tsdf_mesh=o3d.geometry.TriangleMesh();self.watertight_mesh=o3d.geometry.TriangleMesh();self.floor_transform=np.eye(4);self.poses=[];self.report={};self.seed=int(seed)
     def build(self,frames):
-        if self.storage_path is None:
+        if self.storage_path is None and not self.path_only:
             retained=[];size=0
             for frame in frames:
                 size+=frame_nbytes(frame)
@@ -185,12 +191,12 @@ class StaticTwinBuilder:
                 retained.append(frame)
             frames=retained
         if self.storage_path is not None:self.storage_path.mkdir(parents=True,exist_ok=True)
-        writer=None if self.storage_path is None else FrameRecorder(self.storage_path/'prepared_frames',chunk_size=4,
-            max_buffer_bytes=self.budgets['frame_buffer_bytes'],max_disk_bytes=self.budgets['frame_disk_bytes'],metadata={'coordinate_reference':'lidar_sweep_end'})
+        writer=None if self.storage_path is None or self.path_only else WriteBehind(FrameRecorder(self.storage_path/'prepared_frames',chunk_size=4,
+            max_buffer_bytes=self.budgets['frame_buffer_bytes'],max_disk_bytes=self.budgets['frame_disk_bytes'],metadata={'coordinate_reference':'lidar_sweep_end'},compression_level=1))
         self.watertight_mesh=o3d.geometry.TriangleMesh()
         o3d.utility.random.seed(self.seed)
-        graph=ICPPoseGraph(voxel_size=max(.1,self.voxel_size),max_keyframes=self.budgets['max_keyframes']);clouds=[];coarse_reports=[];prepared=[];preparation=[];self.poses=[]
-        carried=None;previous_end=None;previous_pose=None;capture_gaps=[];weak_scans=[];weak_vertical=[]
+        graph=ICPPoseGraph(voxel_size=max(.1,self.voxel_size),max_keyframes=self.budgets['max_keyframes'],**({'max_loop_candidates':0} if self.path_only else {}));clouds=[];coarse_reports=[];prepared=[];preparation=[];self.poses=[]
+        carried=None;previous_end=None;previous_pose=None;capture_gaps=[];weak_scans=[];weak_vertical=[];path_clouds=[];calibrated=0;self.uncalibrated_depth=0
         for raw in frames:
             if len(self.poses)>=self.budgets['max_frames']:raise ValueError('Commissioning frame/pose metadata budget exceeded')
             already=raw.diagnostics.get('coordinate_reference')=='lidar_sweep_end'
@@ -207,13 +213,14 @@ class StaticTwinBuilder:
                         raise ValueError('Deskewed commissioning requires the effective capture-time camera pose')
                 f=raw;carried=None
             elif station:
-                if len(raw.imu_samples)>=2:
+                final=bool(raw.diagnostics.get('pose_is_final'))  # placed by tools/join_stops.py from the still stretches: nothing moved, nothing to deskew
+                if len(raw.imu_samples)>=2 and not final:
                     independent=ContinuousTimeIMUDeskewer(initial_pose=raw.sensor_pose_world,initial_velocity=np.zeros(3),imu_to_lidar=raw.imu_to_lidar,accel_bias=self.accel_bias)
                     f=independent.deskew_frame(raw)
                 else:
                     # Explicit fixed station observations can have no IMU. This
                     # path is a declared at-rest capture, not motion detection.
-                    if raw.imu_samples:raise ValueError('Station IMU coverage is incomplete')
+                    if raw.imu_samples and not final:raise ValueError('Station IMU coverage is incomplete')
                     origins=np.zeros((len(raw.lidar_points),3)) if raw.lidar_origins is None else raw.lidar_origins
                     f=replace(raw,lidar_origins=origins,camera_pose_in_lidar=raw.calibration.T_lidar_camera if raw.calibration is not None else None,
                               diagnostics={**raw.diagnostics,'coordinate_reference':'lidar_sweep_end','commissioning_static_without_imu':True})
@@ -228,18 +235,21 @@ class StaticTwinBuilder:
                     raise ValueError('IMU extrinsics changed inside causal commissioning sequence')
                 f=carried.deskew_frame(raw)
             f=replace(f,diagnostics={**f.diagnostics,'commissioning_preparation_mode':mode})
+            calibrated+=f.calibration is not None;self.uncalibrated_depth+=f.depth is not None and f.calibration is None
             cloud=np.asarray(f.lidar_points[:,:3]);full_cloud=cloud
             if len(cloud)>self.budgets['registration_points']:cloud=cloud[np.linspace(0,len(cloud)-1,self.budgets['registration_points']).astype(int)]
-            if writer is None:clouds.append(full_cloud)
+            if writer is None and not self.path_only:clouds.append(full_cloud)
             if len(cloud)<10:raise ValueError("Insufficient commissioning returns")
-            if graph.clouds:
+            if f.diagnostics.get('pose_is_final'):graph.poses=[f.sensor_pose_world.copy()]  # placed by tools/join_stops.py, which checked every pair
+            elif graph.clouds:
                 # Supplied station pose is an initialization, refined against observations.
                 guess=f.sensor_pose_world;prior_relative=inverse(graph.poses[-1])@guess
                 known_prior=bool(f.diagnostics.get('pose_prior_valid',not np.allclose(guess,np.eye(4))))
                 coarse_report={'station':len(self.poses),'prior_declared':known_prior,'method':'causal_imu_prediction' if mode=='causal_mobile' else 'pose_prior'}
+                # With a prediction to start from the search was made and thrown away; it is for scans that have none.
                 try:
-                    coarse,fitness=global_registration(cloud,graph.clouds[-1]);coarse_report['fpfh_ransac_fitness']=fitness
                     if resumed or not known_prior and mode!='causal_mobile':
+                        coarse,fitness=global_registration(cloud,graph.clouds[-1]);coarse_report['fpfh_ransac_fitness']=fitness
                         last=graph.keyframe_reference(-1)
                         coarse_refined,coarse_diag=point_to_plane_icp(cloud,None,coarse,voxel=graph.voxel_size,reference=last)
                         prior_refined,prior_diag=point_to_plane_icp(cloud,None,prior_relative,voxel=graph.voxel_size,reference=last)
@@ -252,9 +262,10 @@ class StaticTwinBuilder:
                     relative,fitness=global_registration(cloud,graph.clouds[-1])
                     graph.add_scan(cloud,graph.poses[-1]@relative)
             else:graph.add_scan(cloud,f.sensor_pose_world)
-            if self.poses and graph.last_diagnostics.get('weakest_direction',1.)<WEAK_DIRECTION:
+            if self.poses and graph.last_diagnostics.get('weakest_direction',1.)<WEAK_DIRECTION and slide_cost(graph.keyframe_reference(-2),graph.keyframe_reference(-1),inverse(graph.poses[-2])@graph.poses[-1],graph.last_diagnostics['weakest_axis'])<HELD_GAIN:
                 weak_scans.append(len(self.poses))
                 if abs(graph.last_diagnostics['weakest_axis'][2])>.7:weak_vertical.append(len(self.poses))
+            if self.path_refine and graph.clouds:path_clouds.append(graph.clouds[-1].astype(np.float32))  # about 30 kB a scan
             localized=graph.poses[-1].copy();end=raw.timestamp+raw.sweep_duration
             if mode=='causal_mobile':
                 if previous_end is not None and not resumed:
@@ -267,23 +278,30 @@ class StaticTwinBuilder:
                 else:velocity=carried.velocity
                 carried.correct_state(localized,velocity)
             localized_frame=replace(f,sensor_pose_world=localized)
-            if writer is None:prepared.append(localized_frame)
+            if self.path_only:pass
+            elif writer is None:prepared.append(localized_frame)
             else:writer.write(localized_frame)
             self.poses.append(localized)
-            if len(self.poses)%self.budgets['max_keyframes']==0:
+            if len(self.poses)%self.budgets['max_keyframes']==0 and graph.clouds and not self.path_only:
                 optimized=graph.optimize();self.poses[len(self.poses)-len(optimized):]=optimized
             preparation.append({'frame_id':raw.frame_id,'mode':mode,'per_return_origins':f.lidar_origins is not None,
-                'camera_pose_timed':f.camera_pose_in_lidar is not None,'pointwise_deskew_applied':not already and len(raw.imu_samples)>=2})
+                'camera_pose_timed':f.camera_pose_in_lidar is not None,'pointwise_deskew_applied':not already and not f.diagnostics.get('commissioning_static_without_imu') and len(raw.imu_samples)>=2})
             previous_end=end;previous_pose=localized
         if not self.poses:raise ValueError('No commissioning scans supplied')
         if writer is not None:writer.close()
+        if self.path_only:
+            refined=None;self.path_clouds=path_clouds
+            if self.path_refine:self.poses,refined=refine_path(path_clouds,self.poses,[gap['scan'] for gap in capture_gaps],tear_m=.4)
+            self.report={'commissioning':{'capture_gaps':capture_gaps,'weak_direction_scans':weak_scans,'weak_direction_vertical':weak_vertical,'path_refine':refined}};return self
         # Multi-station loops need not wait for a long mobile odometry history.
         for a in range(len(graph.clouds)):
             for b in range(a+2,len(graph.clouds)):
                 initial=inverse(graph.poses[a])@graph.poses[b]
                 T,diag=point_to_plane_icp(None,None,initial,voxel=graph.voxel_size,reference=graph.keyframe_reference(a),source_reference=graph.keyframe_reference(b))
                 if diag['fitness']>.4 and diag['rmse']<.15:graph.edges.append((a,b,T,diag['information']))
-        optimized=graph.optimize();self.poses[len(self.poses)-len(optimized):]=optimized
+        if graph.clouds:optimized=graph.optimize();self.poses[len(self.poses)-len(optimized):]=optimized
+        refined=None
+        if self.path_refine and path_clouds:self.poses,refined=refine_path(path_clouds,self.poses,[gap['scan'] for gap in capture_gaps]);path_clouds=[]
         if writer is None:
             self.prepared_frames=tuple(replace(frame,sensor_pose_world=pose) for frame,pose in zip(prepared,self.poses))
             combined=np.concatenate([transform_points(T,p) for T,p in zip(self.poses,clouds)])
@@ -294,7 +312,8 @@ class StaticTwinBuilder:
             self.prepared_frames=FrameReplaySequence(self.storage_path/'prepared_frames',self.poses)
             options={key:self.budgets[key] for key in ('tile_size','max_resident_tiles','max_resident_bytes','max_disk_bytes','sqlite_cache_bytes')}
             self.point_store=DiskPointCloud(self.storage_path/'surface_tiles',self.voxel_size,**options)
-            for frame,pose in zip(self.prepared_frames,self.poses):self.point_store.add(transform_points(pose,frame.lidar_points[:,:3]))
+            lidar=self.prepared_frames.without_images()
+            for frame,pose in zip(read_ahead(lidar),self.poses):self.point_store.add(transform_points(pose,frame.lidar_points[:,:3]))
             self.point_store.flush();cloud=as_cloud(self.point_store.sample(self.budgets['reconstruction_points'],self.seed),0)
         if capture_gaps:self._check_gap_joins(capture_gaps)
         self.floor_transform,floor_report=fit_floor_transform(np.asarray(cloud.points),voxel_size=self.voxel_size,
@@ -332,7 +351,7 @@ class StaticTwinBuilder:
             volume.integrate(rgbd,intrinsic,inverse(Twc));integrated+=1
         if writer is None:tsdf=volume.extract_triangle_mesh();tiled_report=None
         else:
-            tsdf,tiled_report=reconstruct_tsdf_tiles(self.prepared_frames,self.poses,self.floor_transform,self.storage_path/'tsdf_tiles',self.voxel_size,
+            tsdf,tiled_report=reconstruct_tsdf_tiles(self.prepared_frames if calibrated else (),self.poses,self.floor_transform,self.storage_path/'tsdf_tiles',self.voxel_size,
                 rectify_rgbd_for_tsdf,tile_resolution=self.budgets['tsdf_tile_resolution'],max_preview_vertices=self.budgets['mesh_preview_vertices'],
                 max_preview_triangles=self.budgets['mesh_preview_triangles'],max_disk_bytes=self.budgets['tsdf_disk_bytes'])
             self.tsdf_archive=TSDFTileArchive(self.storage_path/'tsdf_tiles');integrated=tiled_report['frames']
@@ -370,6 +389,7 @@ class StaticTwinBuilder:
                          'surface_tiles':self.point_store.cells.statistics() if self.point_store is not None else None,
                          'tsdf_tiles':tiled_report},
                      'graph':{k:v for k,v in graph.last_diagnostics.items() if np.isscalar(v)}}
+        if refined is not None:self.report['commissioning']['path_refine']=refined
         if weak_scans:print(weak_direction_line(self.report),flush=True)
         if capture_gaps:self.report['commissioning']['gap_join_warning']=any(g['join']['verdict']!='clear' for g in capture_gaps)
         return self
@@ -378,7 +398,7 @@ class StaticTwinBuilder:
         changes neither. The map each scan is compared with holds only what was placed before its gap."""
         up=(0,0,1) if self.gravity_up is None else self.gravity_up
         waiting={gap['scan']:gap for gap in gaps};cells=[]
-        for index,(frame,pose) in enumerate(zip(self.prepared_frames,self.poses)):
+        for index,(frame,pose) in enumerate(zip(self.prepared_frames if isinstance(self.prepared_frames,tuple) else self.prepared_frames.without_images(),self.poses)):
             if index in waiting:
                 gap=waiting.pop(index)
                 try:gap['join']=gap_join(frame.lidar_points,np.concatenate(cells),pose,self.poses[index-1],gap['seconds']+frame.sweep_duration,up)

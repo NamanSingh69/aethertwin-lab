@@ -384,6 +384,20 @@ Before the hardware exists you can rehearse the whole path on one machine:
 `python -m ingestion.capture_node --synthetic --bind 127.0.0.1 --allow 127.0.0.1
 --key-file config\capture_node.key` and `tools/raw_transport_soak.py`.
 
+### Optional second copy on the Pi (off by default; loopback tested only, never run on the rig)
+
+`--spool DIR` makes the node also write what it sends to its own disk, with or without a host, so a lost Wi-Fi link
+does not lose the data. No service file or config turns it on. It would not have saved the 5 November scan: there
+the LiDAR itself was silent, so there was nothing to copy.
+A slow or full card drops copy data, never stream data; the counts are under `spool` in the node status.
+`--spool-max-gb` (8) caps the folder and `--spool-min-free-gb` (4) keeps that much disk free. At the cap the oldest
+files of the same run are removed (8 GB holds roughly half an hour at 640x400), so stop the node soon after a
+failure. Files of earlier runs are never removed and count towards the cap. The files hold raw camera images and no key.
+Copy the folder to the laptop and turn it into a recording with the same config as for recording:
+`python tools/recover_spool.py <copied folder> --output <new folder> --config config/profiles/hotspot.yaml --motion mobile`.
+`tools/recording_qa.py` and `build-twin` read the result; its metadata says it was recovered from the Pi copy.
+Times in it are the Pi's monotonic clock.
+
 ## Windows GPU environment
 
 Install the NVIDIA driver for the actual card and check `nvidia-smi`. In a

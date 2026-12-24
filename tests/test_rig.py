@@ -289,3 +289,11 @@ def test_a_start_counts_only_once_its_devices_are_open():
     assert start_healthy(L) and not start_healthy('') and not start_healthy(F+'\n'+L)
     assert start_healthy('\n'.join([F,L,D,'Started aethertwin-capture.service',L]))  # systemd retried and the second open worked
     assert not start_healthy('\n'.join([F,L,D,'Started',F,L]))
+
+
+def test_record_passes_the_quiet_switch_to_the_recorder(tmp_path):
+    for quiet in (False,True):
+        runner=FakeRunner((STATE,node(BRINGUP,service=True,active='active',pid='4989')));r,_=make(tmp_path,runner,rec_root=tmp_path/'rec')
+        assert r.record(f'push_{int(quiet)}',30,'mobile',quiet=quiet)==0
+        (local,)=[c for c in runner.calls if c['stream']];assert ('--quiet' in local['cmd'])==quiet
+    args=rig.build_parser().parse_args(['record','push','--duration','30','--motion','mobile','--quiet']);assert args.quiet

@@ -11,7 +11,7 @@ Usage (from the repository root; `python` is the repo venv, `.venv\\Scripts\\pyt
     python tools/rig.py node start|stop|restart [--live]   # bring-up mode by default; --live needs a measured calibration
     python tools/rig.py node log [-n 20] [--raw] [--follow]
     python tools/rig.py check [--seconds 20] [--only l2|gemini] [--stop-node]   # pi_device_check, JSON -> reports/hardware/pi/
-    python tools/rig.py record NAME --duration 60 [--motion stationary|mobile] [--live]   # record_raw on the laptop
+    python tools/rig.py record NAME --duration 60 [--motion stationary|mobile] [--live] [--quiet]   # record_raw on the laptop
     python tools/rig.py evidence [--force]           # Pi:~/aethertwin/evidence/* -> reports/hardware/pi/ (no overwrite)
     python tools/rig.py shutdown [--yes]             # clean `sudo -n shutdown -h now` after a prompt
 Global options: --pi user@host (overrides .local/rig.json), --config (default config/profiles/hotspot.yaml, the
@@ -512,7 +512,7 @@ class Rig:
         self.out(f'Report: {local}');return r.code
 
     # ---- record
-    def record(self,name,duration,motion='stationary',live=False):
+    def record(self,name,duration,motion='stationary',live=False,quiet=False):
         if not SAFE_NAME.match(name):return self.fail(f'Recording name {name!r}: use letters, digits, . _ - only',2)
         out=self.rec_root/name
         if out.exists() and any(out.iterdir()):return self.fail(f'{out} exists and is not empty; choose a new name',2)
@@ -524,7 +524,7 @@ class Rig:
         if state.running:self.out(f"Using the running node (pid {state.procs[0][0]}, {state.mode} mode{', systemd service' if state.service else ''})")
         elif self.node_start(live)!=0:return 1
         cmd=[sys.executable,self.root/'tools'/'record_raw.py','--config',self.root/self.config,*([] if live else ['--bringup']),
-             '--capture-host',self.host,'--duration',f'{duration:g}','--motion',motion,'--output',out]
+             '--capture-host',self.host,'--duration',f'{duration:g}','--motion',motion,*(['--quiet'] if quiet else []),'--output',out]
         r=self.local(cmd,stream=True,timeout=duration+600)
         report=out/'capture_report.json'
         if report.exists():
@@ -576,6 +576,7 @@ def build_parser():
     c.add_argument('--only',choices=['l2','gemini']);c.add_argument('--stop-node',action='store_true',help='Stop a running node first, start it again afterwards (same mode)')
     r=sub.add_parser('record',help='Raw recording from the node (record_raw on this laptop)');r.add_argument('name');r.add_argument('--duration',type=float,required=True)
     r.add_argument('--motion',choices=['stationary','mobile'],default='stationary');r.add_argument('--live',action='store_true');r.add_argument('--rec-root',type=Path)
+    r.add_argument('--quiet',action='store_true',help='No spoken cues during a mobile recording')
     e=sub.add_parser('evidence',help='Pull the Pi evidence folder without overwriting');e.add_argument('--force',action='store_true')
     e.add_argument('--dest',type=Path,help='Local folder (default reports/hardware/pi)')
     d=sub.add_parser('shutdown',help='Clean Pi shutdown');d.add_argument('--yes',action='store_true')
@@ -594,7 +595,7 @@ def main(argv=None,**rig_options):
         if args.action=='restart':return rig.node_start(args.live,restart=True)
         return rig.node_log(args.lines,args.raw,args.follow)
     if args.command=='check':return rig.check(args.seconds,args.only,args.stop_node)
-    if args.command=='record':return rig.record(args.name,args.duration,args.motion,args.live)
+    if args.command=='record':return rig.record(args.name,args.duration,args.motion,args.live,args.quiet)
     if args.command=='evidence':return rig.evidence(args.force)
     return rig.shutdown(args.yes)
 

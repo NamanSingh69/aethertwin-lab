@@ -22,6 +22,7 @@ from pathlib import Path
 import argparse,ipaddress,json,os,platform,socket,struct,sys,threading,time,uuid
 import numpy as np
 from . import raw_transport as rt
+from .spool import Spool
 
 NODE_VERSION='1'
 WILDCARDS={'','0.0.0.0','::','*'}
@@ -69,6 +70,7 @@ class Outbox:
         self.cv=threading.Condition();self.active=False
         self.control=deque();self.imu=deque();self.clouds=deque(maxlen=int(cloud_capacity));self.cameras=deque(maxlen=int(camera_capacity))
         self.fragment=None;self.imu_seq=0;self.cloud_seq=0;self.camera_seq=0;self.owner=None;self.gap=None;self.clock=rt.host_monotonic
+        self.spool=None  # optional second copy on disk; it gets everything, with or without a host
         self.counts={'imu_samples':0,'imu_dropped':0,'imu_gaps':0,'clouds':0,'clouds_dropped':0,'camera_frames':0,'camera_dropped':0,
                      'discarded_without_client':0,'discarded_at_session_start':0}
     def start(self,owner):
@@ -87,6 +89,7 @@ class Outbox:
     def put_imu(self,row):
         with self.cv:
             self.imu_seq+=1;self.counts['imu_samples']+=1
+            if self.spool is not None:self.spool.imu(self.imu_seq,row)
             if not self.active:self.counts['discarded_without_client']+=1;return
             if len(self.imu)>=self.imu_capacity:
                 seq,_=self.imu.popleft();self.counts['imu_dropped']+=1
@@ -98,12 +101,14 @@ class Outbox:
     def put_cloud(self,meta,points):
         with self.cv:
             self.cloud_seq+=1;self.counts['clouds']+=1
+            if self.spool is not None:self.spool.cloud({**meta,'seq':self.cloud_seq},points)
             if not self.active:self.counts['discarded_without_client']+=1;return
             if len(self.clouds)==self.clouds.maxlen:self.counts['clouds_dropped']+=1
             self.clouds.append(({**meta,'seq':self.cloud_seq},np.ascontiguousarray(points,np.float32)));self.cv.notify()
     def put_camera(self,meta,body):
         with self.cv:
             self.camera_seq+=1;self.counts['camera_frames']+=1
+            if self.spool is not None:self.spool.camera({**meta,'seq':self.camera_seq},body)
             if not self.active:self.counts['discarded_without_client']+=1;return
             if len(self.cameras)==self.cameras.maxlen:self.counts['camera_dropped']+=1
             self.cameras.append(({**meta,'seq':self.camera_seq},body));self.cv.notify()
@@ -142,7 +147,8 @@ class Outbox:
             return rt.CAMERA,header,chunk
     def status(self):
         with self.cv:return {**self.counts,'queued_imu':len(self.imu),'queued_clouds':len(self.clouds),'queued_camera':len(self.cameras),
-                             'imu_capacity':self.imu_capacity,'cloud_capacity':self.clouds.maxlen,'camera_capacity':self.cameras.maxlen,'streaming':self.active}
+                             'imu_capacity':self.imu_capacity,'cloud_capacity':self.clouds.maxlen,'camera_capacity':self.cameras.maxlen,'streaming':self.active,
+                             **({} if self.spool is None else {'spool':self.spool.status()})}
 
 
 CAMERA_FORWARD=('all','sweep')
@@ -365,12 +371,12 @@ class FailedDevices:
 
 class CaptureServer:
     def __init__(self,devices,key,*,bind='192.168.1.2',port=7600,allowed_peers=('192.168.1.10',),codecs=None,calibration_path=None,
-                 outbox=None,send_timeout=5.,handshake_timeout=5.,ping_timeout=5.,clock=rt.host_monotonic,max_handshakes=4):
+                 outbox=None,send_timeout=5.,handshake_timeout=5.,ping_timeout=5.,clock=rt.host_monotonic,max_handshakes=4,spool=None):
         bind=check_bind(bind)
         self.peers={ipaddress.ip_address(p) for p in allowed_peers}
         if not self.peers:raise ValueError('List at least one allowed processing host')
         self.devices=devices;self.key=key;self.outbox=outbox or Outbox();self.sink=DeviceSink(self.outbox,codecs or {})
-        self.clock=clock;self.outbox.clock=clock
+        self.clock=clock;self.outbox.clock=clock;self.spool=spool;self.outbox.spool=spool
         self.send_timeout=float(send_timeout);self.handshake_timeout=float(handshake_timeout);self.ping_timeout=float(ping_timeout)
         self.calibration=None if calibration_path is None else rt.file_identity(calibration_path)
         self.node_session=uuid.uuid4().hex;self.stop=threading.Event();self.lock=threading.Lock();self.session=None;self.sessions=0
@@ -384,6 +390,7 @@ class CaptureServer:
         self.address=self.listener.getsockname()
         self.accept_thread=threading.Thread(target=self._accept,name='capture-accept',daemon=True)
     def start(self):
+        if self.spool is not None:self.spool.start(self.identity(),self.node_session)
         self.devices.start(self.sink);self.accept_thread.start();return self
     def identity(self):
         boot=None
@@ -446,6 +453,7 @@ class CaptureServer:
         if self.accept_thread.is_alive():self.accept_thread.join(timeout=3)
         for item in sessions:item.join(timeout=3)
         self.devices.close()
+        if self.spool is not None:self.spool.close()
 
 
 class Session:
@@ -523,6 +531,10 @@ def main(argv=None):
     p.add_argument('--port',type=int);p.add_argument('--allow',action='append',help='Allowed processing host (repeatable; replaces the config list)')
     p.add_argument('--key-file',type=Path);p.add_argument('--status-interval',type=float,default=10.)
     p.add_argument('--duration',type=float,help='Stop after this many seconds (soaks)')
+    p.add_argument('--spool',type=Path,metavar='DIR',help='Also keep a copy of the raw data in DIR on this disk (off by default; '
+                   'loopback tested only; recover with tools/recover_spool.py)')
+    p.add_argument('--spool-max-gb',type=float,default=8.,help='Size cap of DIR; the oldest files of this run are removed at the cap')
+    p.add_argument('--spool-min-free-gb',type=float,default=4.,help='Stop copying while the disk has less than this free')
     args=p.parse_args(argv)
     if args.generate_key:print(f'Wrote {rt.generate_key(args.generate_key)}; copy it to the processing host over SSH, never over the sensor link');return 0
     config=load_config(args.config) if args.config.exists() else {}
@@ -539,7 +551,8 @@ def main(argv=None):
         try:devices=HardwareDevices(live,root,decode_color=node.get('color_codec','device')!='device',bringup=args.bringup);calibration_path=devices.calibration_path
         except Exception as exc:
             print(json.dumps({'event':'device_open_failed','error':str(exc)}),flush=True);devices=FailedDevices(exc)
-    server=CaptureServer(devices,key,bind=bind,port=args.port or node.get('port',7600),
+    spool=None if args.spool is None else Spool(args.spool,max_bytes=int(args.spool_max_gb*1024**3),min_free_bytes=int(args.spool_min_free_gb*1024**3))
+    server=CaptureServer(devices,key,bind=bind,port=args.port or node.get('port',7600),spool=spool,
         allowed_peers=args.allow or node.get('allowed_peers',['192.168.1.10']),calibration_path=calibration_path,
         codecs={'depth':node.get('depth_codec','raw'),'color':node.get('color_codec','device'),'color_quality':node.get('color_quality',90),
                 'depth_level':node.get('depth_level',1),'camera_forward':node.get('camera_forward','all'),

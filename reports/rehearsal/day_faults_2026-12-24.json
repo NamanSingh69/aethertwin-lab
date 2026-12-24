@@ -1,0 +1,30 @@
+{
+ "label": "REHEARSAL, planted faults, recorded and simulated data over loopback",
+ "date": "2026-12-24",
+ "rows": [
+  {
+   "fault": "link lost for some seconds",
+   "expected": "recording goes on after the gap; the quick check does not say KEEP",
+   "as_expected": true,
+   "seen": "record exit 0, segments 2, RECORD AGAIN: link_lost, 44 s, checked in 6 s"
+  },
+  {
+   "fault": "LiDAR silent for 9.6 s",
+   "expected": "a gap is reported; the quick check does not say KEEP",
+   "as_expected": true,
+   "seen": "record exit 0, gaps [9.7], RECORD AGAIN: lidar_silent, 44 s, checked in 6 s"
+  },
+  {
+   "fault": "disk full",
+   "expected": "the recording stops with an error, exit 1",
+   "as_expected": true,
+   "seen": "record exit 1, error: recording could not keep up (see recording_status.json); Recording disk budget exhausted"
+  },
+  {
+   "fault": "start refused (map of another place)",
+   "expected": "refused with a reason, never localized",
+   "as_expected": true,
+   "seen": "ran 85.5 s; localized at the end: False; events: 2; 310 ms a frame; [LOCALIZATION] start 1: refused, the pose that best matches the twin is outside the parked trust region (1 m, 20 deg): correction exceeds it. Keep the cart still: it tries up to 4 more times. If none is accepted: Move the cart to the start mark and select Live again; if the furniture has changed since mapping, record a new map. | [LOCALIZATION] start 1: gave up after 5 attempts, the pose that best matches the twin is outside the parked trust region (1 m, 20 deg): correction exceeds it. Move the cart to the start mark and select Live again; if the furniture has changed since mapping, record a n"
+  }
+ ]
+}

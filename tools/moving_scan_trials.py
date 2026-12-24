@@ -40,14 +40,15 @@ def corners(rng,size,boxes,height,leg=1.2):
     raise RuntimeError('no open loop in this room')
 
 
-def path(points,heading,peak):
+def path(points,heading,peak,laps=1):
     """state(t) -> (position, yaw, yaw rate, acceleration) and the duration. Turns of 90 deg peak at `peak` deg/s."""
     drive=float(np.linalg.norm(points[1]-points[0]))*1.5/SPEED;turn=1.5*90/peak;parts=[];t=0.
     def add(seconds,a,b,yaw0,yaw1):
         nonlocal t
         parts.append((t,seconds,a,b,yaw0,yaw1));t+=seconds
     add(3.,points[0],points[0],heading,heading)
-    for k in range(4):
+    points=[*points[:4]*laps,points[0]]
+    for k in range(4*laps):
         yaw=heading+k*np.pi/2;add(drive,points[k],points[k+1],yaw,yaw);add(STOP_S,points[k+1],points[k+1],yaw,yaw)
         add(turn,points[k+1],points[k+1],yaw,yaw+np.pi/2);add(STOP_S,points[k+1],points[k+1],yaw+np.pi/2,yaw+np.pi/2)
     starts=np.array([p[0] for p in parts])
@@ -58,12 +59,12 @@ def path(points,heading,peak):
     return state,t
 
 
-def recording(seed,peak,height,tilt,points=5200,sweeps=4,imu_error=None,scene=None):
+def recording(seed,peak,height,tilt,points=5200,sweeps=4,imu_error=None,scene=None,laps=1,leg=1.2):
     """(frames, true LiDAR pose at each scan's end). The tilt leans the sensor forward about its own y axis.
     scene: (size, boxes, state, seconds) instead of the square loop in a furnished room."""
     from core.contracts import IMUSample,MultiModalSensorFrame
     rng=np.random.default_rng([seed,int(peak),int(height*100),int(tilt),57])
-    if scene is None:size,boxes=make_room(seed);state,seconds=path(*corners(np.random.default_rng([seed,58]),size,boxes,height),peak)
+    if scene is None:size,boxes=make_room(seed);state,seconds=path(*corners(np.random.default_rng([seed,58]),size,boxes,height,leg),peak,laps)
     else:size,boxes,state,seconds=scene
     seat=Rotation.from_euler('y',tilt,degrees=True)
     def pose(t):
@@ -92,14 +93,16 @@ def path_errors(poses,truth):
     fix=truth[0]@inverse(poses[0]);return np.array([pose_error(fix@p,t) for p,t in zip(poses,truth)]).T
 
 
-def run_trial(seed,condition,imu_error=None):
+def run_trial(seed,condition,imu_error=None,refine=False,laps=1,leg=1.2):
+    from slam_and_twin.change_report import map_bend
     from slam_and_twin.static_twin_builder import StaticTwinBuilder
-    peak,height,tilt=CONDITIONS[condition];frames,truth=recording(seed,peak,height,tilt,imu_error=imu_error);row={'seed':seed,'condition':condition,'scans':len(frames),'imu_error':bool(imu_error)}
-    builder=StaticTwinBuilder(.10,poisson_depth=5,budgets={'max_in_memory_frames':400,'max_in_memory_bytes':1024**3})
-    builder.declared_lidar_height=height;began=time.perf_counter()
+    peak,height,tilt=CONDITIONS[condition];frames,truth=recording(seed,peak,height,tilt,imu_error=imu_error,laps=laps,leg=leg);row={'seed':seed,'condition':condition,'scans':len(frames),'imu_error':bool(imu_error),'refine':refine,'laps':laps,'leg':leg}
+    builder=StaticTwinBuilder(.10,poisson_depth=5,budgets={'max_in_memory_frames':4000,'max_in_memory_bytes':1024**3})
+    builder.path_refine=refine;builder.declared_lidar_height=height;began=time.perf_counter()
     try:builder.build(frames)
     except (ValueError,RuntimeError) as error:return {**row,'built':False,'reason':str(error)[:160]}
-    metres,degrees=path_errors(builder.poses,truth)
+    metres,degrees=path_errors(builder.poses,truth);bend=map_bend(lambda k:builder.prepared_frames[k].lidar_points,builder.poses)
+    row.update(correction=builder.report['commissioning'].get('path_refine'),bent=bend['bent'],bend_m=bend['worst_m'],bend_deg=bend['worst_deg'])
     return {**row,'built':True,'max_m':float(metres.max()),'final_m':float(metres[-1]),'max_deg':float(degrees.max()),'build_s':time.perf_counter()-began}
 
 
@@ -118,11 +121,14 @@ def table(rows):
 def main():
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--seeds',type=int,nargs='+',default=[]);p.add_argument('--conditions',nargs='+',choices=list(CONDITIONS),default=list(CONDITIONS))
-    p.add_argument('--imu-error',action='store_true',help='use the assumed errors in IMU_ERROR');p.add_argument('--out',type=Path);p.add_argument('--table',type=Path,nargs='+');a=p.parse_args()
+    p.add_argument('--imu-error',action='store_true',help='use the assumed errors in IMU_ERROR')
+    p.add_argument('--refine',action='store_true',help='correct the whole path after the last scan, as hotspot_build.yaml does')
+    p.add_argument('--laps',type=int,default=1);p.add_argument('--leg',type=float,default=1.2,help='m, side of the square loop')
+    p.add_argument('--out',type=Path);p.add_argument('--table',type=Path,nargs='+');a=p.parse_args()
     rows=[json.loads(line) for file in a.table or [] for line in file.read_text(encoding='utf-8').splitlines()]
     for seed in a.seeds:
         for condition in a.conditions:
-            row=run_trial(seed,condition,IMU_ERROR if a.imu_error else None);rows.append(row);print(json.dumps(row),flush=True)
+            row=run_trial(seed,condition,IMU_ERROR if a.imu_error else None,a.refine,a.laps,a.leg);rows.append(row);print(json.dumps(row),flush=True)
             if a.out:
                 with a.out.open('a',encoding='utf-8') as f:f.write(json.dumps(row)+'\n')
     print('SYNTHETIC');[print(f'{name}: {values}') for name,values in table(rows).items()]

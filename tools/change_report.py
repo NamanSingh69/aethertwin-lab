@@ -17,7 +17,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from command_center.assets import file_revision
 from core.se3_math import inverse,transform_points
 from ingestion.recorder_replayer import ReplaySource
-from slam_and_twin.change_report import change_report,faces,readable,scan_around,scan_bend,_cells as _grid,_crossings,CELL,MIN_RAYS,SAME,BENT_M,BENT_DEG
+from slam_and_twin.change_report import change_report,faces,readable,scan_around,scan_bend,_places,_spread,STATIONS,_cells as _grid,_crossings,CELL,MIN_RAYS,SAME,BENT_M,BENT_DEG
 from slam_and_twin.global_relocalization import (TwinSearchIndex,global_relocalize,evidence_reason,scan_and_rays,usable_returns,
     _distinct,_level,_settle,_voxel_first,INLIER_M,MAX_VIOLATION,MIN_INLIER)
 from slam_and_twin.icp_pose_graph import point_to_plane_icp,prepare_reference
@@ -25,9 +25,6 @@ from slam_and_twin.icp_pose_graph import point_to_plane_icp,prepare_reference
 FRAME='twin floor frame, metres, z up'
 POINTS=400_000            # returns kept per scan, spread evenly over its frames
 LOOKS=12                  # stretches of time a scan is cut into (somebody walking is there in only some of them)
-STATIONS=6                # places of the later scan that are searched for and checked in the earlier one
-PLACES=10                 # with those spread over time: a path that comes back to its start may come back in the wrong place
-APART_M=.5                # places nearer to each other than this are one viewpoint
 STATION_SWEEPS=8          # raw sweeps merged per place of a recording
 STILL_GYRO=.1;STILL_ACCEL=.5;STILL_M=.05;STILL_DEG=1.  # a recording beyond these was not parked (rad/s, m/s2, m, deg)
 MAX_SHIFT_M=.10;MAX_SHIFT_DEG=1.5                      # one rigid alignment must fit every checked place this well
@@ -49,23 +46,6 @@ def _frames(path,name):
                 points=data[f'{j}_lidar_points'][:,:3].astype(float);length=np.linalg.norm(points,axis=1);good=np.isfinite(length)&(length>.1)&(length<25.)
                 origins=data[f'{j}_lidar_origins'][good] if f'{j}_lidar_origins' in data else np.zeros((int(good.sum()),3))
                 yield points[good],origins,data[f'{j}_imu'],bool(fields.get('diagnostics',{}).get('synthetic'))
-
-
-def _spread(positions,count):
-    """Indices of up to `count` places at least APART_M from each other, each the farthest from those before it."""
-    chosen=[0]
-    while len(chosen)<count:
-        gap=np.linalg.norm(positions[:,None]-positions[chosen],axis=2).min(1)
-        if gap.max()<APART_M:break
-        chosen.append(int(gap.argmax()))
-    return chosen
-
-
-def _places(positions):
-    """(indices of the places to check, how many of them are viewpoints of their own): spread over the room first, then over time."""
-    chosen=_spread(positions,STATIONS);viewpoints=len(chosen);count=len(positions)
-    if viewpoints>=3:chosen+=[k for k in dict.fromkeys(np.linspace(count-1,0,PLACES).round().astype(int).tolist()) if k not in chosen][:PLACES-viewpoints]
-    return chosen,viewpoints
 
 
 def load_scan(path,lidar_height=None,part=(0.,1.)):

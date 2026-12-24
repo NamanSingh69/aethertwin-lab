@@ -154,7 +154,13 @@ The site is uploaded as static files; nothing is built on Vercel. Project: `aeth
    page loads without 3D libraries or replay data, `/replay` plays, `/explainer.html?x=1` keeps its query, an unknown
    path gives 404.
 
-Published 22 Dec 2026 00:15 UTC, commit `90797da` (new landing page and explainer, branch `site/ground-up-2026-12-22`), staged in `vercel_showcase_20261222b` (the next `--previous`). Checked live in Chrome at 1440 and 390 px: landing 8 requests, no errors, `/replay` plays with 25 data files from GitHub Pages, `/explainer.html?x=1` keeps its query, unknown path 404, preview agents 200 on `/` and `/og.jpg`, curl 429. Rollback: promote `dpl_41u4hGymDrDin4RGbYLizCc8VRA6` (21 Nov version).
+Deployed 24 Dec 2026 on the owner's yes, commit `96b8bde`: guided tour and change view, staged in `vercel_showcase_20261224` (the next
+`--previous`). Gate pass=10 warn=1 fail=0, 11 requests per view. Checked live in a browser: landing loads, `/replay` plays with its data from
+GitHub Pages, all five tour steps, no console errors, `/explainer.html?x=1` keeps its query, unknown path 404, curl 429, previews ask for a
+login. The link-preview bypass rule is off, so shared links show no card. Rollback: promote the 22 Dec version. The replay keeps the
+5 November map: poster, landing page and live run describe that one, and the January scan will replace it.
+
+Published 22 Dec 2026 00:15 UTC, commit `90797da` (new landing page and explainer, branch `site/ground-up-2026-12-22`), staged in `vercel_showcase_20261222b` (22 Dec). Checked live in Chrome at 1440 and 390 px: landing 8 requests, no errors, `/replay` plays with 25 data files from GitHub Pages, `/explainer.html?x=1` keeps its query, unknown path 404, preview agents 200 on `/` and `/og.jpg`, curl 429. Rollback: promote `dpl_41u4hGymDrDin4RGbYLizCc8VRA6` (21 Nov version).
 
 Earlier deploy: 21 Nov 2026 13:59 UTC, commit `59c4797` (PR #10: ledger overlap fix, "Built with" strip, 700+ / 713
 tests, new `og.jpg`), replay from `showcase_lab_2026-11-05` (360 frames, 30 s), staged in `vercel_showcase_20261121`.

@@ -61,6 +61,8 @@ parked-start check, the backup.
 
 ## Before the day (at home, not timed)
 
+Open work and errands before the day, with fallbacks: [`PRE_LAB_PLAN.md`](PRE_LAB_PLAN.md).
+
 - Bring the laptop's main checkout (the folder that has `.venv`, `.venv-gpu`, `config/capture_node.key` and
   `.local/rig.json`) to the commit you will use. Every command in this file runs from that folder.
 - Print the board sheets and build the board: [`HARDWARE_SETUP.md`](HARDWARE_SETUP.md) section 7b.
@@ -68,8 +70,12 @@ parked-start check, the backup.
 ```powershell
 New-Item -ItemType Directory -Force reports\lab_jan27
 .venv\Scripts\python.exe tools/calibration_board.py --output reports/lab_jan27/calibration_board_A4.pdf
+.venv\Scripts\python.exe tools/paper_kit.py --output reports/lab_jan27/lab_day_paper.pdf
+.venv\Scripts\python.exe tools/speak.py --test
 ```
 
+- `lab_day_paper.pdf` is the paper for the day (a part for each person, the measurement form, the floor tape plan): print it.
+  `speak.py --test` says every push command once: check that the laptop is loud enough for the far end of the room.
 - The printed mount (`hardware_mount/v2/`) is possible only if `1_hole_gauge_x1` was printed and the cart measured
   beforehand ([`PRINT_NOTES.txt`](../hardware_mount/v2/PRINT_NOTES.txt): do not print the rest until then).
 
@@ -91,6 +97,13 @@ New-Item -ItemType Directory -Force reports\lab_jan27
 
 - Recordings go to `$env:USERPROFILE\aethertwin_rec\<name>`, about 0.6 GB a minute, never into git. The recorder
   refuses a folder that is not empty: to repeat a take, add `_2` to the name and use that name from then on.
+- **The guide types them for you.** `tools/lab_guide.py` reads this file, asks each placeholder once, runs the commands in order, shows
+  the gate, the fallback and the clock, and carries on where it was stopped. Everything can still be typed by hand.
+
+```powershell
+.venv\Scripts\python.exe tools/lab_guide.py
+```
+
 - **Two paths.** Commands marked *calibrated* apply when step 5 wrote an accepted file; *LiDAR-only* otherwise.
   Stay on one path from step 6 to the end.
 
@@ -129,7 +142,7 @@ If `push` says `native/` changed, run these three:
 .venv\Scripts\python.exe tools/rig.py node start
 ```
 
-**Good:** preflight has no `FAIL` (exit 0, or 1 with warnings read). `status` shows power `ok (0x0)`, `eth0 carrier
+**Good:** preflight has no `FAIL` (exit 0, or 1 with warnings read; it also looks at free memory, power mode, sleep and the hotspot). `status` shows power `ok (0x0)`, `eth0 carrier
 up` with a ping `ok`, one Orbbec device, and the Pi at the local commit. The recording prints `error: None` and no
 `gap:` line.
 
@@ -318,7 +331,7 @@ from step 6 on. The camera is not fused; label every later result LiDAR-only. Th
 No people in view. Plan a loop **around the room**, past furniture and into corners, ending on the start mark with the
 same heading. Do not spin on the spot. Cords limit the range: decide the loop before recording.
 
-The terminal leads the push: `HOLD STILL` (first 10 s), `GO` (walking pace or slower, slow turns, 2 s stop at every
+The laptop leads the push, on screen and aloud (`--quiet` switches the voice off): `HOLD STILL` (first 10 s), `GO` (walking pace or slower, slow turns, 2 s stop at every
 corner), `STOP and HOLD STILL` (last 10 s, on the start mark). `TURN SLOWER`: the limit is 60 degrees a second.
 `NO LiDAR points`, `NO camera frames` or `LINK to the Pi lost`: **stop at once**, hold still until it says they are
 back, plus 2 s; bring the laptop closer. The map has to guess any distance pushed through a gap.
@@ -328,6 +341,7 @@ back, plus 2 s; bring the laptop closer. The map has to guess any distance pushe
 ```powershell
 .venv\Scripts\python.exe tools/rig.py node restart --live
 .venv\Scripts\python.exe tools/rig.py record commissioning_jan27 --duration 600 --motion mobile --live
+.venv\Scripts\python.exe tools/quick_scan_check.py $env:USERPROFILE\aethertwin_rec\commissioning_jan27
 .venv\Scripts\python.exe tools/recording_qa.py $env:USERPROFILE\aethertwin_rec\commissioning_jan27 --purpose commissioning
 ```
 
@@ -336,16 +350,53 @@ back, plus 2 s; bring the laptop closer. The map has to guess any distance pushe
 ```powershell
 .venv\Scripts\python.exe tools/rig.py node restart
 .venv\Scripts\python.exe tools/rig.py record commissioning_jan27 --duration 600 --motion mobile
+.venv\Scripts\python.exe tools/quick_scan_check.py $env:USERPROFILE\aethertwin_rec\commissioning_jan27
 .venv\Scripts\python.exe tools/recording_qa.py $env:USERPROFILE\aethertwin_rec\commissioning_jan27 --purpose commissioning --lidar-only
 ```
 
-**Good:** `error: None`, no `gap:` line, check without `FAIL` (about 3 minutes for 600 s), `max angular rate` `PASS`,
+**The quick check answers first** (3 to 4 minutes for 600 s): it works out the path of the cart without making a map.
+
+- `KEEP`: go on with the recording check.
+- `KEEP PART`: data stopped, or a gap came, after a first stretch that is good and at least 2 minutes long. Record again if there is time. If
+  there is not, this counts as go, whatever the recording check says about the gap: at the build command of step 7 type `e` in the guide
+  and add the `--until-seconds N` it prints. That map ends on the way, so its start-to-end distance in step 7 may be large; the
+  cart still parks on the start mark in step 8.
+- `RECORD AGAIN`: do it now. It says why.
+- A `LOOK AT` line about a jump or about sliding: record again if there is time, also after `KEEP`.
+- `THE CHECK BROKE` (exit 3): it says nothing about the scan. Go on with the recording check.
+
+On November's recordings it says `KEEP` for the parked ones (10 minutes checked in under 3) and `RECORD AGAIN` for the failed push. It has not seen a good real push yet.
+
+**Good:** the quick check says `KEEP`, `error: None`, no `gap:` line, check without `FAIL` (about 3 minutes for 600 s), `max angular rate` `PASS`,
 `start and end look alike` `PASS`, and the cart really back on its mark (S writes how close).
 
-**Go / no-go:** any `FAIL` means record again now, while people and cart are in place.
+**Go / no-go:** `RECORD AGAIN` or any `FAIL` means record again now, while people and cart are in place (`KEEP PART`: see above).
 
-**Fallback:** record `commissioning_jan27_2` (slower, fewer turns). If two pushes fail, build step 7 from a parked
-recording as on 5 November: LiDAR-only, `self_mask_jan27`; calibrated, first
+**Fallback:** record `commissioning_jan27_2` (slower, shorter loop, fewer turns). If two pushes fail: **stop and scan**. Mark 9 places
+with tape, 1 to 1.5 m apart (never over 2.5 m) on a round through the room, the first and the last on the start mark. Stand **20 s** at each without touching the cart (not the 2 s the
+voice asks for),
+then push on to the next; S tapes the distance from each mark to the next. What happens between the marks does not matter, not even a gap.
+
+*Calibrated:*
+
+```powershell
+.venv\Scripts\python.exe tools/rig.py record stops_jan27 --duration 420 --motion mobile --live
+.venv\Scripts\python.exe tools/join_stops.py $env:USERPROFILE\aethertwin_rec\stops_jan27 --lidar-height <LIDAR_H> --output $env:USERPROFILE\aethertwin_twin_stops_jan27
+```
+
+*LiDAR-only:*
+
+```powershell
+.venv\Scripts\python.exe tools/rig.py record stops_jan27 --duration 420 --motion mobile
+.venv\Scripts\python.exe tools/join_stops.py $env:USERPROFILE\aethertwin_rec\stops_jan27 --lidar-height <LIDAR_H> --output $env:USERPROFILE\aethertwin_twin_stops_jan27
+```
+
+It lists where it found each stop: compare with the tape. `LEFT OUT` names a stop that fits nowhere or in two places; at least the last one, on
+the start mark, must be in. `REFUSED` (exit 2) means no map; exit 3 is a wrong command. The result is a finished twin: use `aethertwin_twin_stops_jan27` in place of
+`aethertwin_twin_jan27` from step 8 on. Tested on simulated rooms and a parked recording only.
+
+If that fails too, build step 7 from one parked recording as on 5 November (in the guide: `e` at the build, then
+`commissioning_jan27 => self_mask_jan27`): LiDAR-only, `self_mask_jan27`; calibrated, first
 `rig.py record parked_live_jan27 --duration 120 --live` with the cart on the mark. That twin covers only what the L2
 sees from the start mark.
 
@@ -357,7 +408,8 @@ sees from the start mark.
 
 **Minutes:** 25
 
-About 20 minutes for a 600 s scan on this laptop (measured in November with other jobs running). Use
+About 13 minutes for a 600 s scan on this laptop (793 s on 24 December: parked, LiDAR-only).
+Calibrated was never timed at that length; from a short simulated push it may take 25 minutes or more. Use
 `hotspot_build.yaml` only: with one sweep per scan a rig that never moved drifted 13.7 m
 ([history](history/lab_2026-11.md)). A second build into the same `--output` overwrites it: use a new name.
 
@@ -388,6 +440,17 @@ still finishes and the pose is the one it would have chosen without the check. A
 done, keep the map after comparing it with the room where the gap was (doubled or shifted walls and desks) and with
 the taped spans. A clear result is evidence, not proof: it was tested in simulated rooms only.
 
+**Is the map bent?** The build first corrects the path wherever the cart saw the same place twice, and says so:
+`Path correction: moved scans by up to 0.20 m / 1.9 deg (17 places seen again)`. More than about 0.5 m deserves a look at the map. Then it lays the
+places of the finished map on each other. If they do not fit it ends with
+
+```text
+WARNING: this map is bent: places of the scan disagree by up to 0.31 m / 2.4 deg about where the same walls are (limit 0.17 m / 2 deg). Do not use it for the live run; record the scan again, slower and in a shorter loop.
+```
+
+Do that: record again (step 6), or stop and scan.
+`NOTE: a bend could NOT be ruled out` means parts of the room see too little of each other to compare: look at the map where they meet.
+
 **Two other warnings the build may end with:**
 
 `WARNING: <n> scans ... could slide in one direction` means a long bare stretch: lengths along it are not reliable. Stand a few
@@ -408,7 +471,7 @@ steps over 0.5 m, and a path P near the distance pushed. `floor_fit.method` is `
 Provenance: *calibrated* needs `live_reference_eligible : True`; *LiDAR-only* needs
 `lidar_only_reference_eligible : True`.
 
-**Go / no-go:** go only if the eligibility line for your path is `True`, `gap_join_warning` is not `True` (or you have
+**Go / no-go:** go only if there is no `this map is bent`, the eligibility line for your path is `True`, `gap_join_warning` is not `True` (or you have
 compared the map as above) and the map looks like the room.
 
 **Fallback:** wrong map (walls doubled, large E, jumps): build from the parked recording (step 6 fallback) into
@@ -427,7 +490,8 @@ the parked recording too.
 assistants, other browser windows) and check that Task Manager shows at least 4 GB available. On 23 December two rehearsals had
 to be stopped because the laptop ran out: Windows moved the service out of memory and frames became slow.
 
-Cart on the start mark. It may be up to 1 m and 20 degrees from the pose where the scan ended. The GPU clocks down
+Cart on the start mark. It may be up to 1 m and 20 degrees from the pose where the scan ended (began, for a map
+built with `--until-seconds`). The GPU clocks down
 between live frames: Windows power mode *Best performance*, and in NVIDIA Control Panel, *Prefer maximum
 performance* for the real `python.exe` behind the venv (`%LOCALAPPDATA%\Programs\Python\Python312\python.exe`; the
 venv's own is a launcher stub); laptop on mains, sleep off.
@@ -472,7 +536,7 @@ attempt was accepted.
 
 | The reason in a `refused` line says | Do |
 |---|---|
-| `outside the parked trust region` | the cart is more than 1 m or 20 degrees from where the scan ended: put it on the mark |
+| `outside the parked trust region` | the cart is more than 1 m or 20 degrees from where the scan ended (with `--until-seconds`: began): put it on the mark |
 | `does not match the twin` | furniture moved, or the wrong twin: check `--twin`; if the room changed, repeat steps 6 and 7 |
 | `ambiguous` or `another pose ... explains the scan` | the place looks like another: clear people, restore the room; if it stays, move the start mark, then repeat steps 6 and 7 |
 | `budget exceeded` | the map near the cart is too dense to load: raise `mapping.localization_max_points` in `config/profiles/hotspot.yaml`, start the service again |
@@ -602,12 +666,12 @@ Stop the live service (Ctrl+C), then copy to the external drive. The second comm
 differs.
 
 ```powershell
-robocopy $env:USERPROFILE\aethertwin_rec <DRIVE>\aethertwin_backup\2027-01\aethertwin_rec /E
-robocopy $env:USERPROFILE\aethertwin_rec <DRIVE>\aethertwin_backup\2027-01\aethertwin_rec /E /L
-robocopy $env:USERPROFILE\aethertwin_twin_jan27 <DRIVE>\aethertwin_backup\2027-01\aethertwin_twin_jan27 /E
-robocopy reports\lab_jan27 <DRIVE>\aethertwin_backup\2027-01\reports_lab_jan27 /E
-robocopy artifacts\jan27_run30 <DRIVE>\aethertwin_backup\2027-01\jan27_run30 /E
-robocopy config <DRIVE>\aethertwin_backup\2027-01\config calibration_extrinsics_640x400.json
+robocopy $env:USERPROFILE\aethertwin_rec <DRIVE>\aethertwin_backup\2027-01\aethertwin_rec /E /R:2 /W:5
+robocopy $env:USERPROFILE\aethertwin_rec <DRIVE>\aethertwin_backup\2027-01\aethertwin_rec /E /L /R:2 /W:5
+robocopy $env:USERPROFILE\aethertwin_twin_jan27 <DRIVE>\aethertwin_backup\2027-01\aethertwin_twin_jan27 /E /R:2 /W:5
+robocopy reports\lab_jan27 <DRIVE>\aethertwin_backup\2027-01\reports_lab_jan27 /E /R:2 /W:5
+robocopy artifacts\jan27_run30 <DRIVE>\aethertwin_backup\2027-01\jan27_run30 /E /R:2 /W:5
+robocopy config <DRIVE>\aethertwin_backup\2027-01\config calibration_extrinsics_640x400.json /R:2 /W:5
 .venv\Scripts\python.exe tools/rig.py evidence
 .venv\Scripts\python.exe tools/rig.py shutdown
 ```
@@ -660,6 +724,15 @@ scribe's sheet.
   Report them as track-level counts from one room, one session and K people, not as benchmark scores.
 - Propose a `hardware_status` change only for the exact configuration that completed step 11.
 
+- **All of it on one page.** Instead of the commands above, fill in one file and let one command run them all. It takes about an hour for a full session
+  (4 s per second of recording in the rehearsal). A missing input is reported as
+  `not measured`, never as a zero. Latency trials go into `reports/lab_jan27/latency.csv` (`trial,frames[,note]`).
+
+```powershell
+.venv\Scripts\python.exe tools/score_session.py --example reports/lab_jan27/session.json
+.venv\Scripts\python.exe tools/score_session.py reports/lab_jan27/session.json
+```
+
 ## Only with spare time
 
 - **Truth for the change report** (about 10 minutes parked, 25 more for the second loop). Do the parked pair first: a scan pushed
@@ -699,6 +772,10 @@ files it reads. That checks names and syntax only.
 | `recording_qa.py` | run on the 5 November recordings (`self_mask_parked` `WARN`, `commissioning_scan` `FAIL`) and on a synthetic node's recording; `--target holes`: synthetic test | the new recordings |
 | `suggest_self_mask.py`, `imu_bias_from_recording.py`, `targetless_extrinsics.py` | run on `self_mask_parked` (exit 1, 0, 1); `--compare`: parser only | the new mount |
 | `calibrate_rig.py` | run on a real recording with no target: exit 2, nothing written; accepted path: synthetic tests only | a real target |
+| `quick_scan_check.py` | run on three 5 November recordings and a simulated push | a good real push |
+| `join_stops.py` | joins run on a real parked recording cut into four stops (0.00 m apart); whole builds on simulated rooms | real stops in different places |
+| `lab_guide.py`, `score_session.py`, `paper_kit.py` | synthetic tests; the paper printed and looked at | the day |
+| `speak.py` | every phrase heard on the laptop, 24 December | across a room, over noise |
 | `main.py --mode build-twin` | run on the real 60 s bench recording (other input and output paths, assumed height, one thread): exit 0, LiDAR-only. On a simulated recording it stops (beam identities) | a moving scan from the mount |
 | `Get-Content` lines | run on the 5 November twin manifest and run summary and on the bench twin above | |
 | `score_landmarks.py`, `score_tracks.py` | synthetic tests | real points and recordings |

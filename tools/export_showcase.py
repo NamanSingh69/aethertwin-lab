@@ -268,7 +268,9 @@ def parked_pipeline(cfg,twin_path,twin_obj,static,grid,mobile,checkpoint):
     cfg['planning']['bounds']=[grid.origin[0],grid.upper[0],grid.origin[1],grid.upper[1],grid.origin[2],grid.upper[2]]
     # As the live path: the station prior is live.initial_pose_world, else the twin's last commissioning pose.
     prior=cfg['live'].get('initial_pose_world');poses=getattr(twin_obj,'poses',None)
-    if prior is None and poses is not None and len(poses):prior=poses[-1]
+    if prior is None and poses is not None and len(poses):
+        from slam_and_twin.global_relocalization import parked_prior
+        prior=parked_prior(twin_obj)
     station=None if prior is None else np.asarray(prior,float)
     return LabPipeline(cfg,checkpoint,twin_obj,static,grid,mobile),station,revision
 

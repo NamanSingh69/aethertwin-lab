@@ -161,11 +161,21 @@ class ReplaySource:
                     if c:fields['calibration']=CameraCalibration(**c)
                     for key in ('lidar_points','sensor_pose_world','rgb','depth','beam_ids','painted_features','gemini_rgbd_cloud','rplidar_s2_points','imu_to_lidar','rplidar_origin_lidar','lidar_origins','camera_pose_in_lidar'):
                         name=f'{j}_{key}'
+                        if key in getattr(self,'skip',()):continue
                         if name in data:fields[key]=data[name].copy()
                     fields['imu_samples']=tuple(IMUSample(float(a[0]),a[1:4],a[4:7]) for a in data[f'{j}_imu'])
                     count+=1;yield MultiModalSensorFrame(**fields)
         if count!=len(self):raise ValueError('Recording frame count mismatch at end of stream')
     def close(self):return None
+
+
+def first_seconds(frames,seconds):
+    """The frames whose sweep ends within the first `seconds` of the recording."""
+    start=None
+    for frame in frames:
+        if start is None:start=frame.timestamp
+        if frame.timestamp+frame.sweep_duration-start>seconds:return
+        yield frame
 
 
 class FrameReplaySequence(Sequence):
@@ -182,6 +192,9 @@ class FrameReplaySequence(Sequence):
     def __iter__(self):
         for index,frame in enumerate(self.source):
             yield frame if self.poses is None else replace(frame,sensor_pose_world=self.poses[index])
+    def without_images(self):
+        """The same frames with rgb and depth left packed: for steps that only read the LiDAR."""
+        view=FrameReplaySequence(self.path,self.poses);view.source.skip=('rgb','depth');return view
     def __getitem__(self,index):
         if isinstance(index,slice):return [self[i] for i in range(*index.indices(len(self)))]
         if index<0:index+=len(self)
@@ -192,7 +205,7 @@ class FrameReplaySequence(Sequence):
         chunk=self.source.manifest['chunks'][chunk_index];size=int(chunk['frames'])
         offset=0 if chunk_index==0 else int(self.chunk_ends[chunk_index-1])
         source=ReplaySource.__new__(ReplaySource);source.path=self.path
-        source.max_chunk_bytes=self.source.max_chunk_bytes
+        source.max_chunk_bytes=self.source.max_chunk_bytes;source.skip=getattr(self.source,'skip',())
         source.manifest={**self.source.manifest,'frame_count':size,'chunks':[chunk]}
         frame=next(islice(iter(source),index-offset,None))
         return frame if self.poses is None else replace(frame,sensor_pose_world=self.poses[index])

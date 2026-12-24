@@ -7,6 +7,7 @@ the node identity and this host's environment. A recording that could not keep u
 incomplete (recording_status.json) and the tool exits non-zero; frames are never invented.
 While it records it says on a timer, not per frame, when a stream has gone silent, when the cart turns too fast and, for
 --motion mobile, when to hold still. A stream that stops is waited out for --max-gap seconds and listed in the report.
+On Windows a mobile recording also says these cues aloud (tools/speak.py); --quiet turns the voice off.
 
     python tools/record_raw.py --output D:/aethertwin/rec/stationary_60s --duration 60 --motion stationary
     python tools/record_raw.py --output D:/aethertwin/rec/calib_targets --duration 300 --bringup
@@ -17,6 +18,7 @@ from datetime import datetime,timezone
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+from tools import speak as speech
 
 
 class Coach:
@@ -58,6 +60,24 @@ class Coach:
         return {'turn_rate_limit_deg_s':self.turn_limit,'max_turn_rate_deg_s':self.max_turn,'sweeps_over_limit':int(self.fast),'sweeps':self.sweeps}
 
 
+def refused(why):
+    """What the operator reads when the recorder takes no more frames: a full disk is not a slow laptop."""
+    if why and 'No space left' in why:return f'the disk is full ({why}): free some space, then record again'
+    if why and 'disk budget' in why:return f'{why}: free some space or raise recording.max_disk_bytes in the profile, then record again'
+    return f"recording could not keep up ({why or 'see recording_status.json'}): close other programs, then record again"
+
+
+def finish(output,report):
+    """Print the result, then write capture_report.json. The operator reads the reason also when the disk has no room for the report."""
+    error=report['error'];status=report['transport'];error=refused(error) if error and 'No space left' in error and 'disk is full' not in error else error;report['error']=error
+    print(json.dumps({k:report[k] for k in ('label','frames','frames_hz','error')}|{'segments':status['segment'],'stream_gaps':[[g['stream'],round(g['seconds'],1)] for g in report['stream_gaps']],'camera_missing':status['camera_missing'],
+        'cloud_missing':status['cloud_missing'],'imu_breaks':status['imu_sequence_breaks']},default=str),flush=True)
+    try:(output/'capture_report.json').write_text(json.dumps(report,indent=2,default=str),encoding='utf-8')
+    except OSError as exc:
+        (output/'capture_report.json').unlink(missing_ok=True);print(f'capture_report.json could not be written: {refused(str(exc)) if "No space left" in str(exc) else exc}',flush=True);return False
+    return error is None and bool(report['recorder']['complete'])
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__.split('\n')[0])
     p.add_argument('--config',type=Path,default=ROOT/'config/system_config.yaml')
@@ -69,6 +89,7 @@ def main(argv=None):
     p.add_argument('--compression-level',type=int,help='Deflate level 0-9 (default: recording.compression_level, else 1)')
     p.add_argument('--status-seconds',type=float,default=5.)
     p.add_argument('--max-gap',type=float,default=120.,help='Seconds to wait for a stream that stops while the link is up (0: give up after the usual retries)')
+    p.add_argument('--quiet',action='store_true',help='No spoken cues (--motion mobile on Windows says them aloud)')
     args=p.parse_args(argv)
     from core.configuration import load_config
     from core.async_recording import AsyncRecorder
@@ -92,14 +113,16 @@ def main(argv=None):
     recorder=AsyncRecorder(FrameRecorder(args.output,chunk_size=options.get('chunk_frames',4),max_buffer_bytes=options.get('chunk_bytes',64*1024**2),
         max_disk_bytes=options.get('max_disk_bytes',16*1024**3),metadata=metadata,compression_level=level),
         max_frames=max(16,int(options.get('queued_frames',8))),max_bytes=max(256*1024**2,int(options.get('queued_bytes',64*1024**2))),required=True)
-    coach=Coach(args.motion,args.duration);done=threading.Event()
+    coach=Coach(args.motion,args.duration);done=threading.Event();voice=speech.Speaker() if speech.wanted(args.motion,args.quiet) else None
     def speak():
         while not done.wait(.5):
-            for line in coach.lines(time.monotonic()-started,source.client.stream_ages(),source.client.state):print('>>> '+line,flush=True)
+            for line in coach.lines(time.monotonic()-started,source.client.stream_ages(),source.client.state):
+                print('>>> '+line,flush=True)
+                if voice:voice.say(speech.phrase_for(line))
     started=last_frame=time.monotonic();source.end_at=started+args.duration+.5;speaker=threading.Thread(target=speak,name='push-coach',daemon=True);speaker.start();last=started;frames=0;timeline=[];error=None;first_ts=last_ts=None
     try:
         for frame in source:
-            if not recorder.write(frame):error='recording could not keep up (see recording_status.json)';break
+            if not recorder.write(frame):error=refused(recorder.status()['error']);break
             coach.frame(frame);frames+=1;first_ts=frame.timestamp if first_ts is None else first_ts;last_ts=frame.timestamp
             now=last_frame=time.monotonic()
             if now-last>=args.status_seconds:
@@ -132,10 +155,9 @@ def main(argv=None):
         'host':{'name':platform.node(),'platform':platform.platform(),'processor':platform.processor(),'cpu_count':os.cpu_count(),
                 'python':platform.python_version(),'numpy':np.__version__,'opencv':cv2.__version__},
         'compression_level':level}
-    (args.output/'capture_report.json').write_text(json.dumps(report,indent=2,default=str),encoding='utf-8')
-    print(json.dumps({k:report[k] for k in ('label','frames','frames_hz','error')}|{'segments':status['segment'],'stream_gaps':[[g['stream'],round(g['seconds'],1)] for g in gaps],'camera_missing':status['camera_missing'],
-        'cloud_missing':status['cloud_missing'],'imu_breaks':status['imu_sequence_breaks']},default=str))
-    return 0 if error is None and report['recorder']['complete'] else 1
+    ok=finish(args.output,report)
+    if voice:voice.say(speech.DONE if ok else speech.FAILED);voice.close()
+    return 0 if ok else 1
 
 
 if __name__=='__main__':sys.exit(main())

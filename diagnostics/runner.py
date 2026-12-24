@@ -106,7 +106,8 @@ def run_diagnostics(config,source='sim',input_path=None,twin_path=None,output=Pa
             if Path(input_path).resolve()==(twin_path/'commissioning').resolve():independent=False;reuse=True
         if source=='live':
             cfg['planning']['start']=None;cfg['planning']['goal']=None;cfg['geofences']=cfg.get('geofences',[])
-            cfg['live'].setdefault('initial_pose_world',np.asarray(twin.poses[-1]).tolist());independent=True
+            from slam_and_twin.global_relocalization import parked_prior
+            cfg['live'].setdefault('initial_pose_world',np.asarray(parked_prior(twin)).tolist());independent=True
         commissioning=twin_path/'commissioning'
         if (commissioning/'manifest.json').is_file():
             from ingestion.recorder_replayer import ReplaySource

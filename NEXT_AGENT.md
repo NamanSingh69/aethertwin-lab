@@ -8,15 +8,17 @@ board sits on the laptop's USB. The rig is a hand-pushed cart. You have no memor
 
 The runbook for the next session at the rig is `docs/LAB_DAY.md`: steps, commands, gates and fallbacks. Where
 another document disagrees with it, the runbook wins. `docs/HARDWARE_SETUP.md` covers parts, power, wiring and
-building the calibration board. A ready opening prompt: "Read CLAUDE.md, NEXT_AGENT.md and docs/LAB_DAY.md, then take
-me through the runbook from step 1."
+building the calibration board. Two ready opening prompts:
+
+- **Before the lab day:** "Read CLAUDE.md, NEXT_AGENT.md and docs/PRE_LAB_PLAN.md, then do the open software items in order."
+- **On the lab day:** "Read CLAUDE.md, NEXT_AGENT.md and docs/LAB_DAY.md, then take me through the runbook from step 1."
 
 ---
 
 ## 1. Read first, in this order
 
 1. `CLAUDE.md`: layout, commands, gotchas, conventions (short; re-read after compaction).
-2. This file, then `docs/LAB_DAY.md` (the runbook).
+2. This file, then `docs/PRE_LAB_PLAN.md` (what is open before the day) and `docs/LAB_DAY.md` (the runbook).
 3. `reports/hardware/pi/README.md` and `reports/hardware/halo/README.md`: what was measured.
 4. `docs/RASPBERRY_PI_WINDOWS.md`: Pi setup, raw-sensor transport, Wi-Fi hotspot mode.
 5. `docs/PHYSICAL_COMMISSIONING.md` and `docs/HARDWARE_SETUP.md`.
@@ -36,10 +38,10 @@ me through the runbook from step 1."
 - **Repository mechanics** (details in `CLAUDE.md`): regenerate `SOURCE_MANIFEST.json` for every
   commit (CI checks it); rebuild and commit `web/dist` with any web source change; some files are
   CRLF and must be edited bytes-preserving; Python style is dense, so match the surrounding code.
-- **Git:** one branch per milestone from the current work (hardware work so far is on
-  `hw/raw-transport`), one PR per milestone to `main`, keep CI green, never force-push or rewrite
-  pushed history, never push directly to `main` unless the owner asks. Follow the attribution rules
-  from your own session instructions; no model names or IDs in commits, PRs or files.
+- **Git:** work on a branch. When it is finished and the tests pass, fast-forward `main` to it (the owner's standing
+  rule); never force-push or rewrite pushed history. Follow the attribution rules from your own session
+  instructions; no model names or IDs in commits, PRs or files. The public copy (`aethertwin-lab`) and the public
+  site are separate: both need the owner's yes each time.
 - **Ask before anything physical or hard to reverse:** flashing the ESP32 (the human says "flash"
   and names the port), editing `/boot/firmware/config.txt`, changing network adapters or firewall
   rules, writing to an SD card, erasing devices, exposing any port beyond the private network.
@@ -48,36 +50,49 @@ me through the runbook from step 1."
 - **Lean context:** pipe noisy output through `tail`, use `--reporter=line`, keep a local untracked
   `PROGRESS.md` (in `.git/info/exclude`) with done / doing / next and measured numbers.
 
-## 3. State
+## 3. State (24 December 2026)
 
-What has been measured is in `reports/hardware/`, `reports/lab/README.md` (5 November: a LiDAR-only, 15-minute live
-run; no calibration; the push failed its check) and `docs/history/lab_2026-11.md`. Not done on the rig: camera-LiDAR
-calibration, a commissioning push that passes, the 30-minute run, LEDs, the wired link. `hardware_verified` is false.
+**Measured on the rig** (`reports/hardware/`, `reports/lab/README.md`, `docs/history/lab_2026-11.md`): raw streaming over Wi-Fi,
+an empty-room parked recording, a twin from it, and a 15-minute LiDAR-only live run (p50 140 ms).
+
+**Only simulated or replayed:** the four-hole calibration, moving scans, the change report's finding of moved things, the room
+survey, people-tracking scores, the frame loop at about 75 ms, finding its own place at start-up.
+
+**Not done on the rig:** camera-LiDAR calibration, a commissioning push that passes, tape-checked accuracy, the 30-minute run,
+latency, LEDs, the wired link. `hardware_verified` is false.
+
+**New since November, worth knowing at the lab**
+
+| What | Where | Note |
+|---|---|---|
+| **The guide through the day** | `tools/lab_guide.py` | Runs the runbook's own commands, asks each tape value once, resumes where it stopped |
+| Verdict on a fresh scan | `tools/quick_scan_check.py` | `KEEP`, `KEEP PART` (exit 1), `RECORD AGAIN` (exit 2); before people and cart leave |
+| Stop and scan | `tools/join_stops.py`, `docs/LAB_DAY.md` step 6 | The way to map the room when two pushes fail. Simulated rooms and one cut-up parked recording only |
+| Whole-path correction | `slam_and_twin/path_refine.py` | On in `hotspot_build.yaml` (`commissioning_path_refine`) |
+| Warnings at the end of a build: sliding, not level, position ran away, bent | `docs/LAB_DAY.md` step 7 | A small bend (about 0.1 m) still passes |
+| All scores after the session | `tools/score_session.py` | Says "not measured" where an input is missing |
+| Dress rehearsal | `tools/rehearse_day.py`, `reports/rehearsal/README.md` | Needs about 4 GB of free memory; not a lab result |
+| Change report between two scans | `tools/change_report.py`, `reports/change_report/README.md` | Exit code 2 = refused, not "nothing changed". Parked pair first |
+| Room survey | `tools/room_survey.py` | Refuses bent maps, and sometimes good ones |
+| Stopped or crashed recording | README, "Workflows" | Ctrl-C closes it. After a crash: nothing writing any more, then delete `.recording.lock` |
+| Odometry packages | `reports/odometry/README.md` | Dropped; rerun `tools/odometry_comparison.py` on the first real moving scan |
+| The 5 November twin leans about 4 degrees | `docs/SHOWCASE.md` | The public replay still shows it on purpose; a new export follows the January scan |
 
 ## 4. Next tasks
 
-1. **Baseline check** before changing code: `tools/repository_manifest.py --check`, pytest, and in
-   `web/` `npm test` and `npm run build` with a clean `git status` (commands in `CLAUDE.md`). Report
-   the counts.
-2. **Hardware steps:** follow `docs/LAB_DAY.md`. At each step give the human numbered physical instructions, wait for
-   the result, verify on the device and record the evidence under `reports/`.
-3. **Laptop GPU measurements**, labelled as laptop results (no A2000 exists in this setup):
-   `main.py --mode sim --device cuda --headless --max-frames 30` versus `--device cpu` (per-stage
-   p50/p95 from `benchmark.json`); `perception.compile: true` (parity-gated, see
-   `reports/inference_compile_cpu.json`); the browser renderer tiers with
-   `node web/tools/run-benchmark.mjs` in headed Chrome on the NVIDIA GPU. The CUDA environment is
-   `requirements-windows-cuda.lock` (`reports/gpu/windows_cuda_lock_laptop.json`).
+1. **Baseline check** before changing code: `tools/repository_manifest.py --check`, `tools/fast_check.py --full`, and in `web/`
+   `npm test` and `npm run build` with a clean `git status`. On 24 December: 1,386 Python tests passed (13 skipped), 139 web tests,
+   45 browser tests. If `npm` fails with `ENOENT ... mkdir`, its cache points to a drive that is not connected: set `npm_config_cache`
+   to a folder on `C:` for that shell.
+2. **Until the lab day:** S1 to S12 of `docs/PRE_LAB_PLAN.md` are done; what is left there is by hand (H1 to H6). Faults found from now on
+   get a failing test first, one change per commit, simulated results labelled. Code that records, builds or runs live is frozen from 3 January.
+3. **On the lab day:** follow `docs/LAB_DAY.md`. At each step give the human numbered physical instructions, wait for the result, verify
+   on the device and record the evidence under `reports/`. Record first, compute later.
+4. **After it:** "After the session" in the runbook; then replace simulated claims by measured ones in the README, the landing page and the poster, export a new replay, and ask before anything goes public.
 
-## 5. Software backlog (after or alongside the hardware work)
+## 5. Later software work
 
-From `docs/REVIEW_AND_ROADMAP.md` (details and measured baselines there):
-
-- Wire a measured IMU bias into deskew from config (`slam_and_twin/imu_deskew.py` already accepts
-  `gyro_bias`/`accel_bias`; nothing passes them yet).
-- Native occupancy evidence updates in `native/voxel_rays`, byte-identical maps against the Python
-  reference; planner tail (path checks, spline, MPPI), exactness first.
-- Gateway on a real host with publicly trusted certificates; first release tag (`v*`).
-- Enable code scanning and set `CODE_SCANNING=true` so CodeQL runs (owner action).
+`docs/REVIEW_AND_ROADMAP.md` (details and measured baselines).
 
 ## 6. How to work and report
 

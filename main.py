@@ -28,6 +28,7 @@ def parser():
     p.add_argument('--epochs',type=int);p.add_argument('--record',type=Path);p.add_argument('--twin',type=Path)
     p.add_argument('--mobile',action='store_true',default=None);p.add_argument('--rebuild-twin',action='store_true')
     p.add_argument('--commissioning-mode',choices=['auto','mobile','stations'],help='Explicitly declare independent at-rest station captures when timestamps reset')
+    p.add_argument('--until-seconds',type=float,help='build-twin: use only this much of the recording from its start (the good part of a scan that broke off, see tools/quick_scan_check.py)')
     p.add_argument('--sweeps-per-scan',type=int,help='build-twin: register this many consecutive raw LiDAR sweeps as one scan (default mapping.commissioning_sweeps_per_scan, 1)')
     p.add_argument('--lidar-height',type=float,help='build-twin: tape-measured LiDAR origin height above the floor, m (mapping.lidar_height_m); an upright L2 never sees the floor')
     p.add_argument('--websocket',action='store_true');p.add_argument('--threads',type=int,default=4)
@@ -120,10 +121,14 @@ def main(argv=None):
     if args.mode=='build-twin':
         if not args.input:raise ValueError('build-twin requires an explicitly empty-room recording via --input')
         source=ReplaySource(args.input)
-        try:built=build_commissioned_assets(source,output,config)
+        if args.until_seconds is not None and args.until_seconds<=0:raise ValueError('--until-seconds must be positive')
+        from ingestion.recorder_replayer import first_seconds
+        if args.until_seconds is not None:config['mapping']['commissioning_until_s']=float(args.until_seconds)
+        try:built=build_commissioned_assets(source if args.until_seconds is None else first_seconds(source,args.until_seconds),output,config)
         finally:source.close()
+        from slam_and_twin.change_report import bend_line
         from slam_and_twin.static_twin_builder import gap_join_lines,level_line,weak_direction_line
-        for line in [*gap_join_lines(built[0].report),*filter(None,[level_line(built[0].report),weak_direction_line(built[0].report)])]:print(line,flush=True)  # again: the build's own print has scrolled away
+        for line in [*gap_join_lines(built[0].report),*filter(None,[level_line(built[0].report),weak_direction_line(built[0].report),bend_line(built[0].report)])]:print(line,flush=True)  # again: the build's own print has scrolled away
         return 0
     if args.mode=='sim':
         from ingestion.synthetic_lab_simulator import SyntheticLabSimulator
@@ -147,8 +152,9 @@ def main(argv=None):
         from command_center.runtime import live_twin_acceptable
         if not live_twin_acceptable(read_commissioning_provenance(twin_path),config):
             raise ValueError('Live mode rejects synthetic/unknown commissioning provenance; build a measured physical reference (a LiDAR-only twin needs live.capture_bringup)')
+        from slam_and_twin.global_relocalization import parked_prior
         twin,static,grid=load_commissioned_assets(twin_path)
-        config['live'].setdefault('initial_pose_world',np.asarray(twin.poses[-1]).tolist())
+        config['live'].setdefault('initial_pose_world',np.asarray(parked_prior(twin)).tolist())
         source=open_live_source(config['live'],ROOT)
     if not checkpoint.exists():
         source.close();raise FileNotFoundError(f'No trained checkpoint at {checkpoint}. Run --mode train first.')

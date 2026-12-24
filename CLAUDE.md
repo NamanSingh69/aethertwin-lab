@@ -1,7 +1,7 @@
 # AetherTwin — working notes for Claude
 
 **Next phase (operator laptop + physical rig): read `NEXT_AGENT.md` first.** It is the rulebook;
-`docs/LAB_DAY.md` is the runbook for the next lab session (past sessions: `docs/history/lab_2026-11.md`), `docs/DEMO.md` the demo runbook (live / recorded / sim tiers),
+`docs/PRE_LAB_PLAN.md` lists what is open before the lab day (S1-S12), `docs/LAB_DAY.md` is the runbook for the next lab session (past sessions: `docs/history/lab_2026-11.md`), `docs/DEMO.md` the demo runbook (live / recorded / sim tiers),
 `docs/SHOWCASE.md` the public static replay site (export -> build:showcase -> `tools/predeploy_check.py` gate -> deploy
 only on the owner's yes) and `docs/HARDWARE_SETUP.md` the bench guide for the human. `docs/history/HANDOFF.md` is history from the
 improvement pass. Keep `PROGRESS.md` local/untracked.
@@ -27,6 +27,9 @@ that was not measured; visual effects are presentation-only and must say so.
   Summary docs: `docs/CASE_STUDY.md`, `docs/FUTURE_WORK.md`, `docs/RESUME_ENTRY.md`.
 - Photoreal: `web/src/scene/photoreal.ts` (lazy quality tier, presentation only) and the visual-only photo
   capture layer (`command_center/appearance.py`, `--appearance DIR`, `docs/LAB_APPEARANCE.md`).
+- Lab day tools: `tools/lab_guide.py` leads through `docs/LAB_DAY.md` (it reads the commands from there), `quick_scan_check.py` (KEEP /
+  KEEP PART 1 / RECORD AGAIN 2), `join_stops.py` (stop and scan), `score_session.py`, `paper_kit.py`; `rehearse_day.py` runs the whole
+  day on this laptop with recorded data (needs ~4 GB free; `reports/rehearsal/`).
 - Map tools: `tools/change_report.py` and `tools/room_survey.py` (logic in `slam_and_twin/`, results and limits in
   `reports/change_report/README.md`); exit code 2 = refused, never read it as "nothing changed". Studio side: `web/src/tour/`,
   `web/src/components/changes/`. Lessons: `docs/learn/` with `tools/learn/`. Odometry packages were tried and dropped:

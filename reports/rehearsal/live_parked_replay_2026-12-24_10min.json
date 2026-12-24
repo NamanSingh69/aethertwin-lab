@@ -1,0 +1,75 @@
+{
+  "kind": "live_replay_rehearsal",
+  "label": "REHEARSAL: recorded data replayed over the real transport on loopback; NOT live hardware, NOT a lab result",
+  "commit": "313472c",
+  "recording": "self_mask_parked",
+  "twin": "aethertwin_twin_static",
+  "calibration": "none (LiDAR-only, bring-up)",
+  "duration_s": 600.0,
+  "device": "cuda",
+  "parked": true,
+  "node_port": 58565,
+  "service_port": 58566,
+  "started_utc": "2026-12-24T16:55:09.892192+00:00",
+  "verdict": "ran the full duration without a runtime error",
+  "monitored_span_s": 607.4,
+  "samples": 61,
+  "completed": true,
+  "runtime_error": null,
+  "frame_errors": {
+    "total_frame_errors": 0,
+    "consecutive_frame_errors": 0,
+    "last_frame_error": null,
+    "stop_after_consecutive": 20
+  },
+  "live_source": {
+    "live_source_reopens": 0,
+    "failed_reopens": 0,
+    "last_reopen_error": null,
+    "max_source_reopens": 20
+  },
+  "localization_valid_at_end": true,
+  "parked_localization": {
+    "accepted": true,
+    "fitness": 0.9865234019304316,
+    "rmse_m": 0.03155084539816517,
+    "correction_m": 0.007885518471349653,
+    "correction_deg": 0.3227710262572462
+  },
+  "processing_ms": {
+    "p50": 81.50829999067355,
+    "p95": 114.04070000571664,
+    "target_ms": 35
+  },
+  "module_ms_median": {
+    "localization": 9.415499996975996,
+    "occupancy": 11.844699998619035,
+    "perception_tracking": 53.868899994995445,
+    "planning": 0.00549999822396785,
+    "risk_fields": 0.15669999993406236
+  },
+  "acquired_frames": 7181,
+  "dropped_by_latest_frame_coalescing": 1067,
+  "transport": {
+    "state": "streaming",
+    "segment": 1,
+    "segments": 1,
+    "bytes": 2311997836,
+    "clock_jumps": 0,
+    "imu_sequence_breaks": 0,
+    "cloud_missing": 0,
+    "camera_missing": 0
+  },
+  "rss_mb": {
+    "first": 1583.875,
+    "last": 465.04296875,
+    "max": 1619.64453125,
+    "slope_second_half_mb_per_min": -60.03194076216144
+  },
+  "not_shown": [
+    "Wi-Fi delay or loss (loopback)",
+    "a measured calibration unless one was given",
+    "Pi temperature or power",
+    "moving people unless the recording has them"
+  ]
+}
