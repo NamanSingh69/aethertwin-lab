@@ -30,26 +30,48 @@ class SegmentChanged(Exception):
     def __init__(self,segment):super().__init__(f'raw-sensor segment {segment} started');self.segment=segment
 
 
+PACKET_OVERHEAD=256  # bytes counted per queued packet on top of its arrays
+
+
+# Bring-up accepts another camera size than the profile's (the camera is not fused), so the declared sizes get absolute limits.
+MAX_BRINGUP_PIXELS=1920*1200;MAX_BRINGUP_CAMERA_BYTES=16*1024*1024
+
+
+# What the operator reads when a stream goes silent while the link is up.
+STREAM_NAMES={'cloud':'LiDAR points','imu':'IMU samples','camera':'camera frames'}
+
+
+def expected_camera_size(config,calibration_data):
+    """(width, height) of the aligned camera frames: the calibration's image size, else the configured profile; None if neither."""
+    size=calibration_data.get('image_size') or [config.get('camera_color_width') or config.get('camera_width'),
+                                                config.get('camera_color_height') or config.get('camera_height')]
+    return (int(size[0]),int(size[1])) if all(size) else None
+
+
 class RemoteL2Reader:
     """``L2Reader.poll()`` replacement over the transport; raises SegmentChanged at a boundary."""
-    def __init__(self,capacity=50000):
+    def __init__(self,capacity=50000,capacity_bytes=64*1024*1024):
         self.queue=deque();self.capacity=int(capacity);self.lock=threading.Lock();self.segment=0;self.closed=False
+        self.capacity_bytes=int(capacity_bytes);self.queued_bytes=0
     def push(self,segment,packet):
+        size=PACKET_OVERHEAD+sum(getattr(value,'nbytes',0) for value in packet.values())
         with self.lock:
-            if len(self.queue)>=self.capacity:return False
-            self.queue.append((segment,packet));return True
+            if len(self.queue)>=self.capacity or self.queued_bytes+size>self.capacity_bytes:return False
+            self.queue.append((segment,packet,size));self.queued_bytes+=size;return True
     def clear(self):
-        with self.lock:count=len(self.queue);self.queue.clear()
+        with self.lock:count=len(self.queue);self.queue.clear();self.queued_bytes=0
         return count
     def poll(self):
         with self.lock:
             if not self.queue:return None
-            segment,packet=self.queue[0]
+            segment,packet,size=self.queue[0]
             if segment!=self.segment:
                 self.segment=segment;raise SegmentChanged(segment)
-            self.queue.popleft();return packet
+            self.queue.popleft();self.queued_bytes-=size;return packet
     def depth(self):
         with self.lock:return len(self.queue)
+    def bytes(self):
+        with self.lock:return self.queued_bytes
     def close(self):self.closed=True
 
 
@@ -57,7 +79,16 @@ class RawSensorClient:
     """Connects, authenticates, maps clocks, reconnects with backoff; one receiver and one ping thread."""
     def __init__(self,host,port,key,*,on_packet,on_camera,on_segment,verify_identity,ping_interval=.5,clock_pings=5,
                  stall_seconds=3.,connect_timeout=5.,reconnect=True,backoff=(.25,5.),clock_jump_seconds=.02,clock_slew=1e-4,
-                 future_tolerance_seconds=.05,reorder_tolerance_seconds=.001,max_short_sessions=5,short_session_seconds=5.):
+                 future_tolerance_seconds=.05,reorder_tolerance_seconds=.001,max_short_sessions=5,short_session_seconds=5.,camera_size=None,camera_strict=True,
+                 gap_segment_seconds=1.,gap_segments=True):
+        # gap_segments False (live runs): a hole in points or images is only reported, so the pipeline keeps its continuous IMU.
+        self.gap_segments=bool(gap_segments)
+        # Per stream: capture time its data ends at and the segment it was in (node clock), arrival time (this host), gaps so far.
+        self.gap_segment=float(gap_segment_seconds);self.stream_end={};self.arrived={};self.stream_gaps=deque(maxlen=256)
+        if not self.gap_segment>0:raise ValueError('gap_segment_seconds must be positive')
+        self.camera_size=None if camera_size is None else tuple(int(v) for v in camera_size)  # (width, height)
+        # strict (calibrated): another size is an error. Not strict (bring-up): reported, the session keeps running.
+        self.camera_strict=bool(camera_strict);self.camera_warning=None
         self.host=host;self.port=int(port);self.key=key;self.on_packet=on_packet;self.on_camera=on_camera;self.on_segment=on_segment
         self.verify_identity=verify_identity;self.ping_interval=float(ping_interval);self.clock_pings=int(clock_pings)
         self.stall_seconds=float(stall_seconds);self.connect_timeout=float(connect_timeout);self.reconnect=bool(reconnect);self.backoff=backoff
@@ -72,7 +103,8 @@ class RawSensorClient:
         self.counts={'connections':0,'connect_failures':0,'auth_failures':0,'protocol_errors':0,'stalls':0,'segments':0,'clock_jumps':0,
                      'imu_samples':0,'imu_sequence_breaks':0,'imu_missing_samples':0,'node_gaps':0,'clouds':0,'cloud_missing':0,
                      'camera_frames':0,'camera_missing':0,'camera_incomplete':0,'receiver_overflows':0,'decode_errors':0,'bytes':0,
-                     'imu_out_of_order_dropped':0,'clouds_out_of_order_dropped':0,'node_utc_steps':0}
+                     'imu_out_of_order_dropped':0,'clouds_out_of_order_dropped':0,'node_utc_steps':0,
+                     'receiver_dropped_packets':0,'stream_gaps':0,'clouds_spanning_gap_dropped':0,'camera_profile_rejected':0,'camera_profile_mismatch':0}
         self.rates={key:deque(maxlen=256) for key in ('imu','cloud','camera')};self.segment_reasons=deque(maxlen=16);self.node=None
         self.camera_decode_ms=deque(maxlen=256);self.bytes_window=deque(maxlen=512)
         self.latency={key:deque(maxlen=512) for key in ('imu','cloud','camera')}
@@ -87,6 +119,30 @@ class RawSensorClient:
             self.segment+=1;self.counts['segments']+=1;self.segment_reasons.append({'segment':self.segment,'reason':reason,'at_mono':time.monotonic()})
             self.expected={'imu':None,'cloud':None,'camera':None};self.last_mono={'imu':None,'cloud':None,'camera':None};self.fragment=None
         self.on_segment(self.segment,reason)
+
+    IMU_GAP_SECONDS=.25  # shorter than the others: two samples around a hole would be read as one steady turn
+    def _stream_gap(self,stream,begin,end,now):
+        """Report a hole in one stream before data that begins and ends at these node times, and start a new segment unless
+        one already started in the hole. An IMU hole always does: nothing measured the motion inside it."""
+        last=self.stream_end.get(stream);gap=None if last is None else begin-last[0]
+        if gap is not None and gap>(self.IMU_GAP_SECONDS if stream=='imu' else self.gap_segment):
+            self.counts['stream_gaps']+=1
+            if self.segment==last[1] and (self.gap_segments or stream=='imu'):self.new_segment(f'no {STREAM_NAMES[stream]} for {gap:.2f} s')
+            self.stream_gaps.append({'stream':stream,'seconds':gap,'open':False,'ended_host_mono':now,'segment':self.segment})
+        self.stream_end[stream]=(end,self.segment)
+
+    def gap_report(self):
+        """Closed gaps, then the streams that are silent right now."""
+        return list(self.stream_gaps)+[{'stream':s,'seconds':age,'open':True,'segment':self.segment} for s,age in self.stream_ages().items()
+                                       if age is not None and age>self.gap_segment]
+
+    def has_started(self,stream):
+        """Whether data of this stream ever arrived."""
+        return stream in self.stream_end
+
+    def stream_ages(self):
+        """Seconds since anything of each stream arrived, or since the first connection (None: never connected)."""
+        now=rt.host_monotonic();return {s:None if s not in self.arrived else max(0.,now-self.arrived[s]) for s in STREAM_NAMES}
 
     def _send(self,kind,meta=None):
         with self.send_lock:self.channel.send(kind,meta)
@@ -134,6 +190,7 @@ class RawSensorClient:
             try:
                 self._send(rt.START,{'segment':self.segment})
                 with self.lock:self.state='streaming';self.disconnected_at=None
+                for stream in STREAM_NAMES:self.arrived.setdefault(stream,rt.host_monotonic())
                 self.connected_event.set()
                 pinger=threading.Thread(target=self._ping,args=(channel,),name='raw-sensor-ping',daemon=True);pinger.start()
                 self._receive(channel)
@@ -218,7 +275,7 @@ class RawSensorClient:
     def _deliver(self,packet):
         if not self.on_packet(self.segment,packet):
             self.counts['receiver_overflows']+=1;self.new_segment('receiver queue overflow (consumer too slow)')
-            self.on_packet(self.segment,packet)
+            if not self.on_packet(self.segment,packet):self.counts['receiver_dropped_packets']+=1
 
     def _imu(self,meta,payload,now):
         first=int(meta['first_seq']);count=int(meta['count'])
@@ -230,7 +287,8 @@ class RawSensorClient:
             # IMU is never silently lost: a broken sequence ends the segment.
             self.counts['imu_sequence_breaks']+=1;self.counts['imu_missing_samples']+=max(first-expected,0)
             self.new_segment(f'IMU sequence break: expected {expected}, got {first}')
-        self.expected['imu']=first+count;self.counts['imu_samples']+=count;self.rates['imu'].append((now,count))
+        self._stream_gap('imu',float(rows[0,1]),float(rows[-1,1]),now)
+        self.arrived['imu']=now;self.expected['imu']=first+count;self.counts['imu_samples']+=count;self.rates['imu'].append((now,count))
         for row in rows:
             mapped=self._check_time('imu',row[1],now)
             if mapped is None:continue
@@ -242,13 +300,37 @@ class RawSensorClient:
         if len(shape)!=2 or shape[1]<5 or meta.get('dtype')!='<f4' or len(payload)!=shape[0]*shape[1]*4:raise rt.TransportError('Cloud payload size mismatch')
         points=np.frombuffer(payload,'<f4').reshape(shape).copy()
         if not np.isfinite(points[:,:5]).all():raise rt.TransportError('Non-finite cloud values')
+        mono=float(meta['capture_mono']);duration=float(meta['duration']);self.arrived['cloud']=now
+        self._stream_gap('cloud',mono+duration,mono+duration,now)  # by sweep ends: the sweep that closes a hole starts before it
         seq=int(meta['seq']);expected=self.expected['cloud']
         if expected is not None and seq>expected:self.counts['cloud_missing']+=seq-expected
         self.expected['cloud']=seq+1;self.counts['clouds']+=1;self.rates['cloud'].append((now,1))
-        mono=float(meta['capture_mono']);mapped=self._check_time('cloud',mono,now)
+        if duration>self.gap_segment:
+            # After an outage the L2 closes the sweep it had open: one cloud smeared over the whole hole. Never a usable scan.
+            self.counts['clouds_spanning_gap_dropped']+=1;return
+        mapped=self._check_time('cloud',mono,now)
         if mapped is None:return
         self._deliver({'type':'cloud','timestamp':mapped,'device_timestamp':float(meta['device_timestamp']),'capture_mono':mono,
-                       'frame_id':int(meta['frame_id']),'duration':float(meta['duration']),'points':points})
+                       'frame_id':int(meta['frame_id']),'duration':duration,'points':points})
+
+    def _refuse_camera(self,reason):
+        self.fragment=None;self.counts['camera_profile_rejected']+=1;raise rt.TransportError(reason)
+
+    def _check_camera_size(self,meta,size):
+        try:
+            for name in ('depth','color'):
+                if min(int(v) for v in meta[name]['shape'][:2])<1 or len(meta[name]['shape'])<2:raise ValueError('empty image')
+        except (KeyError,TypeError,ValueError,AttributeError) as exc:self._refuse_camera(f'malformed camera header: {type(exc).__name__}: {exc}')
+        if self.camera_size is None:return
+        width,height=self.camera_size;mismatch=None
+        for name in ('depth','color'):
+            shape=[int(v) for v in meta[name]['shape']]
+            if shape[:2]==[height,width]:continue
+            mismatch=f'{name} frame {"x".join(str(v) for v in shape[1::-1])} differs from the configured camera profile {width}x{height}'
+            if self.camera_strict:self._refuse_camera(mismatch)
+            if len(shape)<2 or min(shape[:2])<1 or shape[0]*shape[1]>MAX_BRINGUP_PIXELS:self._refuse_camera(f'{mismatch} and is out of range')
+        if not self.camera_strict and size>MAX_BRINGUP_CAMERA_BYTES:self._refuse_camera(f'camera frame of {size} bytes is out of range')
+        if mismatch is not None:self.counts['camera_profile_mismatch']+=1;self.camera_warning=mismatch
 
     def _camera(self,meta,payload,now):
         index=int(meta['index']);count=int(meta['count']);seq=int(meta['seq'])
@@ -256,6 +338,7 @@ class RawSensorClient:
             if self.fragment is not None:self.counts['camera_incomplete']+=1
             size=int(meta['bytes'])
             if size<1 or size>rt.MAX_MESSAGE or count<1:raise rt.TransportError('Invalid camera frame size')
+            self._check_camera_size(meta,size)  # on the first fragment: nothing is buffered or decoded for a refused frame
             self.fragment={'meta':meta,'body':bytearray(),'next':0,'count':count,'size':size,'segment':self.segment}
         fragment=self.fragment
         if fragment is None or fragment['meta']['seq']!=seq or fragment['next']!=index or fragment['count']!=count:
@@ -281,7 +364,7 @@ class RawSensorClient:
             self.counts['decode_errors']+=1;self.last_error=f'camera decode: {exc}';return
         if rgb.shape[:2]!=raw.shape:raise rt.TransportError('Colour and depth shapes differ after alignment')
         self.camera_decode_ms.append(1000*(time.perf_counter()-started))
-        mono=float(meta['capture_mono']);mapped=self._check_time('camera',mono,now)
+        mono=float(meta['capture_mono']);self.arrived['camera']=now;self._stream_gap('camera',mono,mono,now);mapped=self._check_time('camera',mono,now)
         metadata=dict(meta.get('metadata') or {})
         metadata['transport_codecs']={'depth':depth_meta['codec'],'color':color_meta['codec'],'color_lossy':bool(color_meta.get('lossy'))}
         self.counts['camera_frames']+=1;self.rates['camera'].append((now,1))
@@ -302,7 +385,8 @@ class RawSensorClient:
             return {'state':self.state,'segment':self.segment,'capture_host':self.host,'capture_port':self.port,**self.counts,
                     'rates_hz':{key:self._rate(key,now) for key in self.rates},'bandwidth_bytes_per_second':bandwidth,
                     'clock':None if self.clock is None else {**self.clock.status(),'host_clock_alignment_seconds':rt.host_clock_alignment()},
-                    'last_error':self.last_error,'faults':dict(self.faults),
+                    'last_error':self.last_error,'faults':dict(self.faults),'camera_profile_warning':self.camera_warning,
+                    'stream_age_seconds':self.stream_ages(),
                     'outage_seconds':None if self.disconnected_at is None else now-self.disconnected_at,
                     'camera_decode_ms_p95':None if not decode else float(np.percentile(decode,95)),
                     'arrival_latency_ms':{key:None if not values else {'p50':1000*float(np.percentile(values,50)),'p95':1000*float(np.percentile(values,95)),
@@ -353,7 +437,9 @@ class RemoteSensorSource:
         self.max_outage=float(config.get('capture_max_outage_seconds',10.));self.sync_timeout=float(config.get('capture_sync_timeout_seconds',1.))
         # A CPU-starved host can miss one window while the node keeps streaming; retry a few before giving up.
         self.sync_retries=int(config.get('capture_sync_retries',4));self.sync_timeouts=0
-        self.reader=RemoteL2Reader(config.get('capture_receiver_packets',50000))
+        # A recording can wait out a stream that stops while the link and the other streams stay up (0: only the retries above).
+        self.max_stream_gap=float(config.get('capture_max_stream_gap_seconds',0.))
+        self.reader=RemoteL2Reader(config.get('capture_receiver_packets',50000),config.get('capture_receiver_bytes',64*1024*1024))
         self.lidar=LidarL2Driver(reader=self.reader,clock_offset=0.,timeout=float(config.get('capture_lidar_timeout_seconds',1.)),
             transport='Pi capture node: authenticated TCP raw-sensor transport (Unitree SDK UDP on the node)',
             clock_domain='node monotonic clock mapped to host monotonic by ping exchange')
@@ -367,8 +453,9 @@ class RemoteSensorSource:
             on_packet=self.reader.push,on_camera=self._on_camera,on_segment=self._on_segment,verify_identity=self._verify,
             ping_interval=config.get('capture_ping_interval_seconds',.5),stall_seconds=config.get('capture_stall_seconds',3.),
             connect_timeout=config.get('capture_connect_timeout_seconds',5.),reconnect=config.get('capture_reconnect',True),
-            clock_jump_seconds=config.get('capture_clock_jump_seconds',.02),
-            future_tolerance_seconds=config.get('capture_future_tolerance_seconds',.05)).start()
+            clock_jump_seconds=config.get('capture_clock_jump_seconds',.02),camera_size=expected_camera_size(config,data),camera_strict=not self.bringup,
+            future_tolerance_seconds=config.get('capture_future_tolerance_seconds',.05),
+            gap_segment_seconds=config.get('capture_gap_segment_seconds',1.),gap_segments=self.max_stream_gap>0).start()
         if not self.client.connected_event.wait(float(config.get('capture_initial_wait_seconds',15.))) or self.client.fatal is not None:
             error=self.client.fatal or TimeoutError(f'No capture node at {self.client.host}:{self.client.port} ({self.client.last_error})')
             self.client.close();raise RuntimeError(f'Raw-sensor transport unavailable: {error}') from error
@@ -403,9 +490,12 @@ class RemoteSensorSource:
 
     def __iter__(self):return self
 
+    end_at=None  # monotonic time after which iteration ends, also while a stream is silent (recordings of a fixed length)
+
     def __next__(self):
         deadline=time.monotonic()+self.sync_timeout;retries=0
         while True:
+            if self.end_at is not None and time.monotonic()>self.end_at:raise StopIteration
             if self.client.fatal is not None:raise RuntimeError(f'Raw-sensor transport failed: {self.client.fatal}') from self.client.fatal
             faults=dict(self.client.faults)
             if faults:
@@ -414,9 +504,14 @@ class RemoteSensorSource:
             with self.lock:result=self.sync.synchronize() if self.sync_segment==self.consumer_segment else None
             if result is not None:return self._finish(result)
             if time.monotonic()>deadline and self.client.state=='streaming':
+                silent=self._silent()
+                # Waiting out a silent stream does not use up the retries: they are for the moment it comes back.
+                # A stream that never delivered anything is a fault at the start, not a gap: it is not waited out.
+                if silent and max(silent.values())<self.max_stream_gap and all(self.client.has_started(s) for s in silent):retries=0;deadline=time.monotonic()+self.sync_timeout;continue
                 if retries<self.sync_retries:
                     retries+=1;self.sync_timeouts+=1;deadline=time.monotonic()+self.sync_timeout;continue
-                raise TimeoutError(f'Cannot synchronize required LiDAR, IMU and RGB-D streams within tolerance (transport: {self._brief()})')
+                detail=''.join(f'no {STREAM_NAMES[s]} for {age:.1f} s, ' for s,age in silent.items())
+                raise TimeoutError(f'Cannot synchronize required LiDAR, IMU and RGB-D streams within tolerance ({detail}transport: {self._brief()})')
             try:frame=self.lidar.next_frame()
             except SegmentChanged as change:
                 self.lidar.reset();self.consumer_segment=change.segment;self.segment_started=True
@@ -433,12 +528,16 @@ class RemoteSensorSource:
                 self.sync.push_lidar(frame)
                 for sample in frame.imu_samples:self.sync.push_imu(sample)
 
+    def _silent(self):
+        """{stream: age} of the streams that have been silent for longer than one synchronisation window."""
+        return {s:age for s,age in self.client.stream_ages().items() if age is not None and age>self.sync_timeout}
+
     def _brief(self):
         s=self.client.status();return f"state {s['state']}, segment {s['segment']}, last error {s['last_error']}"
 
     def _finish(self,result):
         self.frames+=1;start=self.segment_started;self.segment_started=False
-        status=self.client.status();status['receiver_queue_packets']=self.reader.depth()
+        status=self.client.status();status['receiver_queue_packets']=self.reader.depth();status['receiver_queue_bytes']=self.reader.bytes()
         status['dropped_at_segment_boundary']={'sweeps':self.dropped_at_boundary,'camera_frames':self.camera_at_boundary,
                                                'queued_packets':self.packets_cleared}
         fields={'sensor_pose_world':self.initial_pose}

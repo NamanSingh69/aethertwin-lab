@@ -21,12 +21,6 @@ class IMUAuditAccumulator:
     def report(self):return _imu_summary(self.samples,self.coverage,self.exhausted)
 
 
-def imu_audit(frames):
-    accumulator=IMUAuditAccumulator()
-    for frame in frames:accumulator.update(frame)
-    return accumulator.report()
-
-
 def _imu_summary(samples,coverage,exhausted):
     if len(samples)<2:return {'status':'failed','reason':'Insufficient measured IMU samples','sample_count':len(samples),'frame_coverage':coverage}
     ordered=[samples[key] for key in sorted(samples)];times=np.array([s.timestamp for s in ordered]);dt=np.diff(times)

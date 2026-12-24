@@ -1,13 +1,22 @@
 # Public showcase site (static replay): export, build, gate, deploy
 
 The public site opens on a landing page (`web/landing.html`, served as `/`): results with sources, the pipeline, the
-rig and the roadmap, around a drawing of the lab twin's measured points (`tools/export_landing_points.py` writes
-`web/src/landing/twin-points.*` from a twin; `node tools/capture-landing.mjs <preview url>` refreshes its studio and
-link-preview images). One click opens `/replay`: the real studio replaying a recorded session from static files. A
+limits, the rig and the roadmap, around a WebGL replay of the parked lab recording itself. `tools/export_landing_scan.py`
+writes `web/src/landing/scan.*` (a time-ordered subset of the recording, no people, no identifiers, plus one slice of
+the planning grid); its docstring gives the selection, the binary layout and the command. After a change to the scene,
+build, preview and run `node tools/capture-landing.mjs <preview url> [studio]` in `web/` to refresh the still image,
+the link preview and, with `studio`, the studio picture; then build again. Colours, type and shared parts live in
+`web/src/landing/base.css`, which the explainer uses too. Without scripts or WebGL both pages keep their full text. One click opens `/replay`: the real studio replaying a recorded session from static files. A
 first visit therefore downloads under 1 MB; the replay data (about 22 MB for 30 s) loads only on request. The site
 has no backend, never connects to the rig, and says on every screen that it is a **recorded replay, not live**.
 `web/tests/landing.test.ts` fails if a figure on the landing page stops matching its source file. Nothing is deployed
 without the owner's explicit yes, and every deploy passes the gate in step 3 first.
+
+Two guides explain the scene without a presenter. **Guided tour** (button "Take the guided tour" or `G`): five steps,
+offered only on a replay of the lab twin its figures describe (`web/src/tour/gate.ts`); a new export of another twin
+needs new steps. **What changed** (`D`, or "Compare two scans" under Layers; in the studio too): opens the
+`change_report.json` of `tools/change_report.py` from the visitor's own disk; nothing is uploaded. Both draw the twin in
+plain grey while open, because a twin built from the LiDAR alone has no colour and otherwise shows black.
 
 ## 1. Export a recorded session (laptop, about 3 minutes per 30 s on the GPU)
 
@@ -145,7 +154,9 @@ The site is uploaded as static files; nothing is built on Vercel. Project: `aeth
    page loads without 3D libraries or replay data, `/replay` plays, `/explainer.html?x=1` keeps its query, an unknown
    path gives 404.
 
-Last deploy: 21 Nov 2026 13:59 UTC, commit `59c4797` (PR #10: ledger overlap fix, "Built with" strip, 700+ / 713
+Published 22 Dec 2026 00:15 UTC, commit `90797da` (new landing page and explainer, branch `site/ground-up-2026-12-22`), staged in `vercel_showcase_20261222b` (the next `--previous`). Checked live in Chrome at 1440 and 390 px: landing 8 requests, no errors, `/replay` plays with 25 data files from GitHub Pages, `/explainer.html?x=1` keeps its query, unknown path 404, preview agents 200 on `/` and `/og.jpg`, curl 429. Rollback: promote `dpl_41u4hGymDrDin4RGbYLizCc8VRA6` (21 Nov version).
+
+Earlier deploy: 21 Nov 2026 13:59 UTC, commit `59c4797` (PR #10: ledger overlap fix, "Built with" strip, 700+ / 713
 tests, new `og.jpg`), replay from `showcase_lab_2026-11-05` (360 frames, 30 s), staged in `vercel_showcase_20261121`.
 Gate: pass=10 warn=2 fail=0. Firewall read through the API just before: 300/min per-IP rate limit and bot protection
 (challenge) active, team not blocked. Checked live in headed Chrome at 1280 px: landing 9 requests with no replay data or

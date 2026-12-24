@@ -76,6 +76,8 @@ export function LayerDock(props: {
   workspaces?: readonly string[];
   zoneCount: number;
   onOpenZones: () => void;
+  changesOpen: boolean;
+  onToggleChanges: () => void;
   graphOpen: boolean;
   onToggleGraph: () => void;
   mapRevision: string | undefined;
@@ -215,6 +217,16 @@ export function LayerDock(props: {
         <Icon name="fence" />
         <span>Protected zones</span>
         <span className="count">{props.zoneCount}</span>
+      </button>
+      <button
+        className={`tool-row ${props.changesOpen ? "active" : ""}`}
+        data-guide="changes"
+        aria-expanded={props.changesOpen}
+        onClick={props.onToggleChanges}
+      >
+        <Icon name="layers" />
+        <span>Compare two scans</span>
+        <Icon name="arrow" size={14} />
       </button>
       <button
         className={`tool-row ${props.graphOpen ? "active" : ""}`}

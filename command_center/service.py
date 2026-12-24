@@ -100,14 +100,31 @@ class SceneHub:
             if self._thread.is_alive():raise RuntimeError('Scene encoder failed to stop')
 
 
+MAX_JSON_DEPTH=32  # real payloads are under 6 deep; far deeper ones overflow the recursion limit downstream
+
+
+def nested_deeper_than(value,limit):
+    stack=[(value,1)]
+    while stack:
+        item,depth=stack.pop()
+        if isinstance(item,(dict,list)):
+            if depth>limit:return True
+            stack.extend((child,depth+1) for child in (item.values() if isinstance(item,dict) else item))
+    return False
+
+
 async def bounded_json(request,limit=32768):
     data=bytearray()
     async for chunk in request.stream():
         if len(data)+len(chunk)>limit:raise HTTPException(413,'Request exceeds command limit')
         data.extend(chunk)
+    # A cross-site form cannot send this type without a CORS preflight, which the service never grants.
+    if request.headers.get('content-type','').split(';')[0].strip().lower()!='application/json':
+        raise HTTPException(415,'Send application/json')
     try:
         value=json.loads(data,parse_constant=lambda value:(_ for _ in ()).throw(ValueError('Nonfinite JSON')))
         if not isinstance(value,dict):raise ValueError('Object required')
+        if nested_deeper_than(value,MAX_JSON_DEPTH):raise ValueError('Nested too deeply')
         return value
     except (ValueError,UnicodeDecodeError,RecursionError) as exc:raise HTTPException(400,'Invalid JSON object') from exc
 
@@ -302,7 +319,10 @@ def create_app(runtime=None,*,hub=None,controls=None,host='127.0.0.1',asset_root
         expiry=asyncio.create_task(expire()) if expires is not None else None
         try:
             while True:
-                message=await websocket.receive_text()
+                received=await websocket.receive()
+                if received['type']=='websocket.disconnect':break
+                message=received.get('text')
+                if message is None:await websocket.close(code=1003);break  # the client protocol is text only
                 if len(message)>1024:await websocket.close(code=1009);break
                 try:data=json.loads(message)
                 except ValueError:await websocket.close(code=1003);break

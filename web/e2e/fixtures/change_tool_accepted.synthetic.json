@@ -1,0 +1,111 @@
+{
+  "appeared": [
+    {
+      "centre": [
+        0.999,
+        0.505,
+        0.451
+      ],
+      "size": [
+        0.534,
+        0.52,
+        0.5
+      ],
+      "cells": 99
+    }
+  ],
+  "disappeared": [],
+  "moved": [
+    {
+      "from": [
+        1.801,
+        1.403,
+        0.5
+      ],
+      "to": [
+        4.196,
+        1.996,
+        0.502
+      ],
+      "size": [
+        0.524,
+        0.476,
+        0.602
+      ],
+      "distance": 2.467
+    }
+  ],
+  "unseen_share": 0.0,
+  "frame": "twin floor frame, metres, z up",
+  "before": "monday",
+  "after": "friday",
+  "scans": {
+    "before": {
+      "name": "monday",
+      "kind": "twin",
+      "viewpoints": 4,
+      "frames": 4,
+      "returns_used": 83200
+    },
+    "after": {
+      "name": "friday",
+      "kind": "twin",
+      "viewpoints": 4,
+      "frames": 4,
+      "returns_used": 83200
+    }
+  },
+  "alignment": {
+    "accepted": true,
+    "reason": null,
+    "after_to_before": [
+      [
+        -0.7660428697617601,
+        -0.6427894844286625,
+        1.98771537531916e-05,
+        7.402999166007451e-05
+      ],
+      [
+        0.6427894814614243,
+        -0.7660428623716781,
+        0.0001246272824808602,
+        -0.0002641469966431375
+      ],
+      [
+        -6.488235489472054e-05,
+        0.00010824666647619069,
+        0.9999999920364695,
+        0.0006283889808560808
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "moved_m": 0.001,
+    "turned_deg": 140.0,
+    "tilt_deg": 0.01,
+    "match_share": 0.984,
+    "residual_m": 0.0092,
+    "see_through_share": 0.003,
+    "score": 0.9864,
+    "second_score": 0.7927,
+    "contradicted": 0.015,
+    "rival_contradicted": 0.118,
+    "places_tried": 2,
+    "places_found": 2,
+    "viewpoints_checked": 4,
+    "worst_shift_m": 0.001,
+    "worst_shift_deg": 0.01
+  },
+  "evidence": "SYNTHETIC scans: this says nothing about a real room.",
+  "limits": [
+    "It was tried on things at least 0.3 m wide and 0.4 m high. Smaller ones may be missed, and so may anything more than about 5 m from every place the LiDAR stood. Anything that moved less than 0.15 m counts as the same.",
+    "An upright LiDAR sees nothing below its own height, so low objects near it are missing from both scans.",
+    "Somebody who stood or sat still for most of one scan is listed like furniture. Somebody who walked past is left out.",
+    "Two separate changes of the same size can be reported as one move.",
+    "A room that looks the same turned around can be laid down the wrong way when much has changed at once. Check that the walls in the plan make sense."
+  ]
+}

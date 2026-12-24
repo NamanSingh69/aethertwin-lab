@@ -14,7 +14,10 @@ import numpy as np
 
 
 def _json_value(value):
-    if isinstance(value,np.ndarray): return _json_value(value.tolist())
+    if isinstance(value,np.ndarray):
+        # Plain finite numbers need no visit per value: tolist() already gives them as Python numbers.
+        if value.dtype.kind in "iub" or value.dtype.kind=="f" and np.isfinite(value).all(): return value.tolist()
+        return _json_value(value.tolist())
     if isinstance(value,np.generic): return _json_value(value.item())
     if isinstance(value,float) and not math.isfinite(value): return None
     if isinstance(value,dict): return {str(k):_json_value(v) for k,v in value.items()}
@@ -29,7 +32,10 @@ def _floor_message(state,max_samples):
     colors=np.asarray(state.floor_risk_colors); n=len(points)
     if len(risk)!=n or len(colors)!=n: raise ValueError("Floor-risk arrays must be aligned")
     stride=max(1,int(np.ceil(n/max_samples)))
-    indices=np.array([start+int(np.argmax(risk[start:start+stride])) for start in range(0,n,stride)],dtype=np.int64)
+    whole=n//stride  # the first peak of every block, all full blocks at once
+    indices=risk[:whole*stride].reshape(whole,stride).argmax(1)+np.arange(whole)*stride
+    if whole*stride<n: indices=np.r_[indices,whole*stride+int(np.argmax(risk[whole*stride:]))]
+    indices=indices.astype(np.int64)
     return {"centers":points[indices],"risk":risk[indices],"colors":colors[indices],
             "source_indices":indices,"source_count":n,"source_block_size":stride,
             "sampling":"peak_risk_per_source_block","source_peak_risk":float(risk.max()) if n else None}
@@ -58,7 +64,12 @@ def _traffic_message(state,max_cells):
 
 
 def frame_message(state,max_voxels=20000,max_floor_samples=4096,max_traffic_cells=4096):
-    """Additive schema v1. Nonfinite TTC uses null plus an explicit status.
+    """frame_fields as JSON values."""
+    return _json_value(frame_fields(state,max_voxels,max_floor_samples,max_traffic_cells))
+
+
+def frame_fields(state,max_voxels=20000,max_floor_samples=4096,max_traffic_cells=4096):
+    """Additive schema v1, with the snapshot's own read-only arrays still in it. Nonfinite TTC uses null plus an explicit status.
 
     Floor samples preserve block peaks; traffic is max pooled with exact source
     index edges. Limits bound payload size without changing runtime snapshots.
@@ -79,7 +90,7 @@ def frame_message(state,max_voxels=20000,max_floor_samples=4096,max_traffic_cell
                        "ttc_status":"collision_predicted" if np.isfinite(ent.ttc_seconds) else "no_collision",
                        "breached_geofences":ent.breached_geofence_names})
     from hardware_halo import halo_state
-    result={"schema_version":1,"message_type":"twin.frame","frame_id":state.frame_id,
+    return {"schema_version":1,"message_type":"twin.frame","frame_id":state.frame_id,
             "timestamp":state.timestamp,"units":{"length":"m","time":"s","velocity":"m/s"},
             "coordinate_frame":"world_z_up","fps":state.fps,"sensor_pose_world":state.sensor_pose_world,
             "identity":{"lab_id":state.lab_id,"rig_id":state.rig_id,"map_revision":state.map_revision,
@@ -94,7 +105,6 @@ def frame_message(state,max_voxels=20000,max_floor_samples=4096,max_traffic_cell
             "traffic_heatmap":_traffic_message(state,max_traffic_cells),
             "path":state.planned_safe_path,"trajectory_status":state.trajectory_status,
             "diagnostics":state.diagnostics}
-    return _json_value(result)
 
 
 class WebSocketBroadcaster:

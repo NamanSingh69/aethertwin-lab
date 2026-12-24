@@ -8,15 +8,16 @@ import { cpSync, existsSync, readdirSync, readFileSync, renameSync, statSync } f
 import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { CHAPTERS, EVIDENCE_LABEL, MEASUREMENTS, ONE_LINER, PITCH, PROOF } from "./src/explainer/content";
 
 const root = import.meta.dirname;
 const outDir = resolve(root, "showcase-dist");
 const dataDir = resolve(root, process.env.SHOWCASE_DATA_DIR ?? "showcase-data");
 // A local icon, so browsers do not request /favicon.ico on every visit.
 const FAVICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#080d14"/>' +
-  '<path d="M7 23 16 7l9 16" fill="none" stroke="#21e5b0" stroke-width="3" stroke-linejoin="round"/>' +
-  '<circle cx="16" cy="19" r="2.6" fill="#f1bf67"/></svg>\n';
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#150b0c"/>' +
+  '<path d="M8 6v13M13.3 4v17M18.7 4v17M24 6v13" stroke="#ff7a5c" stroke-width="2.6" stroke-dasharray="2.6 2"/>' +
+  '<circle cx="16" cy="26" r="2.6" fill="#7cc4ff"/></svg>\n';
 
 /** Total size of the replay export, as the landing page states it ("22 MB"). */
 function replaySize(): string {
@@ -25,6 +26,22 @@ function replaySize(): string {
   for (const entry of readdirSync(dataDir, { recursive: true, withFileTypes: true }))
     if (entry.isFile()) bytes += statSync(resolve(entry.parentPath, entry.name)).size;
   return bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`;
+}
+
+/** The explainer's text as plain HTML, for visitors without scripts (the page itself is a React app). */
+function explainerText(): string {
+  const safe = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const list = (items: string[]) => `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>`;
+  return (
+    `<noscript><main><section><h1>${safe(ONE_LINER)}</h1><p>${safe(PITCH.simple)}</p>` +
+    '<p><a href="./">Home</a>. The 3D studio and the small labs need JavaScript.</p></section>' +
+    CHAPTERS.map((c) => `<section><h2>${safe(c.title)}</h2><p>${safe(c.simple)}</p></section>`).join("") +
+    `<section><h2>What has been measured</h2>${list(
+      MEASUREMENTS.map((m) => `<b>${safe(m.label)}: ${m.before ? `${safe(m.before)} to ` : ""}${safe(m.after)}</b>. ${safe(m.note)} ${EVIDENCE_LABEL[m.where]}.`),
+    )}</section>` +
+    `<section><h2>Not yet</h2>${list(PROOF.filter((p) => p.status === "not_yet").map((p) => `<b>${safe(p.item)}</b>. ${safe(p.detail)}`))}</section>` +
+    "</main></noscript>"
+  );
 }
 
 function showcaseStatic(): Plugin {
@@ -43,7 +60,7 @@ function showcaseStatic(): Plugin {
             )
           : landing
             ? html.replaceAll("%REPLAY_SIZE%", replaySize())
-            : html,
+            : html.replace('<div id="root"></div>', `<div id="root"></div>${explainerText()}`),
         tags: [
           {
             tag: "link",

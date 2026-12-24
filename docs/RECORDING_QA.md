@@ -7,8 +7,8 @@ after a long processing run. The tool makes one streaming pass over the chunks w
 reader (`ReplaySource`, which also verifies each chunk's sha256) and reads `capture_report.json`
 and `recording_status.json`. It changes nothing: it only reads and reports.
 
-```sh
-.venv\Scripts\python.exe tools/recording_qa.py %USERPROFILE%/aethertwin_rec/<name> --purpose <purpose> --json %USERPROFILE%/aethertwin_rec/<name>_qa.json
+```powershell
+.venv\Scripts\python.exe tools/recording_qa.py $env:USERPROFILE\aethertwin_rec\<name> --purpose <purpose> --json $env:USERPROFILE\aethertwin_rec\<name>_qa.json
 ```
 
 Purposes: `self_mask`, `stationary`, `calibration`, `mobile`, `commissioning`. Each check prints
@@ -28,7 +28,7 @@ Checks:
 - colour: over- and under-exposure, and blur (variance of the Laplacian);
 - motion: 1 s IMU windows plus a coarse LiDAR ICP;
 - start/end comparison (loop-closure hint);
-- for calibration, a count of still checkerboard holds.
+- for calibration with the monitor (not the four-hole board), a count of different checkerboard poses.
 
 The motion, distance and start/end numbers are screening heuristics, not odometry or loop
 closures, and the hold count is an estimate. The step's own tool, for example `calibrate_rig.py`,
@@ -42,76 +42,37 @@ Results: see "Validation" below.
 
 Tests on synthetic recordings: `tests/test_recording_qa.py`.
 
-## Step 2, self-mask
+## What to look at, by purpose
 
-Run this after `rig.py record self_mask_parked --duration 60 --motion stationary`, before
-`suggest_self_mask.py`:
+The commands, in order, are in the runbook [`LAB_DAY.md`](LAB_DAY.md).
 
-```sh
-.venv\Scripts\python.exe tools/recording_qa.py %USERPROFILE%/aethertwin_rec/self_mask_parked --purpose self_mask --json %USERPROFILE%/aethertwin_rec/self_mask_parked_qa.json
-```
+**`self_mask`** (runbook step 4). `cart stayed still` must not FAIL. It FAILs if the start-to-end LiDAR offset is over
+0.1 m or 2 degrees, or if the gyro shows a turn: the self-mask boxes and the mounted IMU bias would both be wrong, so
+record again. If it WARNs about shaking at the listed seconds, someone bumped the cart or a cord was pulled; record
+again if that happened more than once. A high `share_below_0.5m` in `points per sweep and ranges` is expected (the cart
+body) and is what the mask removes.
 
-The `cart stayed still` check must PASS. It FAILs if the start-to-end LiDAR offset is over 0.1 m
-or 2°, or if the gyro shows a turn. A FAIL means the self-mask boxes and the mounted IMU bias would
-both be wrong, so re-record. If it WARNs about shaking at the listed seconds, someone bumped the
-cart or a cord was pulled. Re-record if that happened more than once. A high `share_below_0.5m` in
-`points per sweep and ranges` is expected here (the cart body) and is what the mask removes.
+**`stationary`** (runbook step 9, and long stationary recordings). On the bench 600 s recording `cart stayed still`
+WARNed: 14 one-second accelerometer windows showed bumps, but the LiDAR start/end offset stayed at 5 mm. That is
+acceptable for a bias estimate. Bumps throughout the recording are not.
 
-## Step 3, long stationary recording
+**`mobile`**. `transport losses` and `sweep ids` show a weak link; `cart moved` FAILs if the cart was still more than
+95 % of the time; `max angular rate` WARNs above 60 degrees a second (too fast for deskew); `colour sharpness` WARNs if
+more than 25 % of frames are blurred. `path_proxy_m` is a rough distance from a chained ICP, useful only to see that
+the cart travelled about as far as it was pushed.
 
-Run the same command with `--purpose stationary`. On the bench 600 s recording the `cart stayed
-still` check WARNs: 14 one-second accelerometer windows showed bumps, but the LiDAR start/end
-offset stayed at 5 mm. That is acceptable for a bias estimate. Bumps throughout the recording are
-not.
+**`calibration`** (runbook step 5). For the monitor, pass `--cols 7 --rows 5 --square <m>`: `checkerboard holds` FAILs
+below 10 different board poses and WARNs below 12 (holds within 10 cm and 5 degrees of each other count once, as
+`calibrate_rig.py` counts them). `hold variety` WARNs if the holds do not span about 0.8 m in distance and both sides
+of the image. `camera frames present` must PASS. The hold count is a sampled estimate; `--exact-holds` counts with
+`calibrate_rig.py`'s own detector (about 0.12 s per frame, so roughly 7 minutes for 300 s). For the four-hole board,
+pass `--target holes`: poses are not counted here (it warns), `calibrate_rig.py` counts them.
 
-## Step 4, moving recordings
-
-Run this after each `rig.py record wifi_mobile_60s|wifi_mobile_600s ... --motion mobile`:
-
-```sh
-.venv\Scripts\python.exe tools/recording_qa.py %USERPROFILE%/aethertwin_rec/wifi_mobile_60s --purpose mobile --json %USERPROFILE%/aethertwin_rec/wifi_mobile_60s_qa.json
-```
-
-Look at:
-- `transport losses` and `sweep ids`: a weak link shows up there;
-- `cart moved`: it FAILs if the cart was still more than 95 % of the time;
-- `max angular rate`: it WARNs above 60°/s, which is too fast for deskew. Turn slower and re-record;
-- `colour sharpness`: it WARNs if more than 25 % of frames are blurred.
-
-`path_proxy_m` is a rough distance from a chained ICP. It is useful only to see that the cart
-travelled about as far as it was pushed. The start/end hint is for information only for
-`mobile`.
-
-## Step 5, calibration targets
-
-Run this after `rig.py record calib_targets --duration 300 --motion stationary`, before
-`calibrate_rig.py`. Take `--square` from the checkerboard page:
-
-```sh
-.venv\Scripts\python.exe tools/recording_qa.py %USERPROFILE%/aethertwin_rec/calib_targets --purpose calibration --cols 7 --rows 5 --square <square m> --json %USERPROFILE%/aethertwin_rec/calib_targets_qa.json
-```
-
-`checkerboard holds` FAILs below 10 holds and WARNs below 12. `hold variety` WARNs if the holds do
-not span about 0.8 m in distance and both sides of the image. `camera frames present` must PASS.
-The hold count is a sampled estimate. To count with `calibrate_rig.py`'s own detector, add
-`--exact-holds`: it is slower, about 0.12 s per frame, so roughly 7 minutes for 300 s. Re-record
-with more or longer holds rather than running calibration on a FAIL. Cart motion only WARNs for
-this purpose, because the calibration is internal to the rig.
-
-## Step 6, commissioning scan
-
-Run this after `rig.py record commissioning_scan --duration 600 --motion mobile --live`, before
-`main.py --mode build-twin`:
-
-```sh
-.venv\Scripts\python.exe tools/recording_qa.py %USERPROFILE%/aethertwin_rec/commissioning_scan --purpose commissioning --json %USERPROFILE%/aethertwin_rec/commissioning_scan_qa.json
-```
-
-It FAILs if the recording came from the uncalibrated (bring-up) node. It runs the same checks as
-step 4, plus the loop hint. `start and end look alike` WARNs when the last 3 s do not look like
-the first 3 s at any heading: a voxel overlap below 0.7, or a start-to-end ICP offset over
-0.75 m. In that case the scan probably has no loop closure. Push the cart back to the start
-point and hold it still for 3 s at both ends. A 600 s scan takes about 3 minutes to check.
+**`commissioning`** (runbook step 6). It FAILs a recording from the uncalibrated (bring-up) node, unless `--lidar-only`
+says the session is on the LiDAR-only fallback, where it WARNs instead. It runs the `mobile` checks plus the loop hint:
+`start and end look alike` WARNs when the last 3 s do not look like the first 3 s at any heading (voxel overlap below
+0.7, or a start-to-end ICP offset over 0.75 m), so the scan probably has no loop closure. A 600 s scan takes about
+3 minutes to check.
 
 ## Validation
 

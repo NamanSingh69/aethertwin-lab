@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { requestJSON } from "./lib/api";
-import type { Layers, LayerName, Vec3, Zone } from "./lib/types";
+import { initialLayers, type Layers, type LayerName, type Vec3, type Zone } from "./lib/types";
 import { parseViewParams } from "./lib/viewParams";
 import {
   canControl,
@@ -14,6 +14,7 @@ import { sourceAvailable, sourceOptions, sourcePayload } from "./lib/sources";
 import { useStudioSession, type Notice } from "./hooks/useStudioSession";
 import { useControlCommands } from "./hooks/useControlCommands";
 import { useSpatialRenderer } from "./hooks/useSpatialRenderer";
+import { Icon } from "./components/Icon";
 import { Inspector } from "./components/Inspector";
 import { ZoneEditor } from "./components/ZoneEditor";
 import { CommissioningPanel } from "./components/CommissioningPanel";
@@ -39,8 +40,16 @@ import {
   EventsDrawer,
   LiveHealthPanel,
   LoginPanel,
+  PanelUnavailable,
   Toast,
 } from "./components/studio/Overlays";
+import { tourAvailable } from "./tour/gate";
+
+// Both load on first use, so neither adds to the studio's first load.
+const unavailable = () => ({ default: PanelUnavailable });
+const Tour = lazy(() => import("./tour/Tour").catch(unavailable));
+const ChangePanel = lazy(() => import("./components/changes/ChangePanel").catch(unavailable));
+type Guide = "tour" | "changes";
 
 const moduleLayers: Record<string, LayerName> = {
   occupancy: "voxels",
@@ -96,6 +105,10 @@ export default function App() {
     [leftOpen, setLeftOpen] = useState(false),
     [haloOpen, setHaloOpen] = useState(true),
     [helpOpen, setHelpOpen] = useState(false),
+    /** The tour or the change view; they share the same place on screen. */
+    [guide, setGuide] = useState<Guide | null>(null),
+    /** Layers a guide shows; the user's own choice returns when it closes. */
+    [guideLayers, setGuideLayers] = useState<Layers | null>(null),
     [quality, setQualityState] = useState<Quality>(storedQuality);
   const setQuality = (value: Quality) => {
     setQualityState(value);
@@ -110,6 +123,9 @@ export default function App() {
     [pickPlaneText, setPickPlaneText] = useState(""),
     [pickMode, setPickMode] = useState<"start" | "goal" | null>(null);
   const draftContext = useRef("");
+  const shownLayers = guideLayers ?? layers;
+  const editLayers = (edit: (layers: Layers) => Layers) =>
+    guideLayers ? setGuideLayers(edit(guideLayers)) : setLayers(edit);
 
   const session = useStudioSession({
     // `view` is assigned below; frames only arrive after the first render.
@@ -130,7 +146,7 @@ export default function App() {
     host,
     latest,
     {
-      layers,
+      layers: shownLayers,
       selected,
       cutaway,
       pickMode,
@@ -234,7 +250,12 @@ export default function App() {
   // A showcase is always labelled a replay, whatever mode the recording reports.
   const source = SHOWCASE ? "Replay" : sourceLabel(scene, bootstrap),
     freshness = { ageSeconds: age, transport: connection },
-    warnings = sensorWarnings(scene, freshness),
+    warnings = [
+      ...sensorWarnings(scene, freshness),
+      ...(bootstrap?.close_warning
+        ? [`Previous source did not close cleanly: ${bootstrap.close_warning}`]
+        : []),
+    ],
     paused = SHOWCASE
       ? Boolean(playback?.paused)
       : Boolean(bootstrap?.paused ?? scene?.diagnostics.paused),
@@ -284,6 +305,38 @@ export default function App() {
     setPreset(value);
     view.renderer.current?.preset(value);
   };
+  const tourReady = Boolean(scene) && tourAvailable(source, bootstrap?.map_revision);
+  const closeGuide = () => {
+    if (!guide) return;
+    setGuide(null);
+    setGuideLayers(null);
+    // A change view without a file never moved the camera.
+    if (guide === "tour" || guideLayers) choosePreset(preset);
+    // Back to the control that opened it; on phones the dock holding it may be closed.
+    const opener = guide;
+    requestAnimationFrame(() => {
+      const button = document.querySelector<HTMLElement>(`[data-guide="${opener}"]`);
+      const visible = button && button.getBoundingClientRect().right > 0;
+      (visible ? button : document.querySelector<HTMLElement>(".mobile-menu"))?.focus();
+    });
+  };
+  const toggleGuide = (name: Guide) => {
+    if (guide === name) return closeGuide();
+    closeRoute();
+    setEventsOpen(false);
+    setGraphOpen(false);
+    setSelected(null);
+    setLeftOpen(false);
+    if (mode !== "Replay") setMode("Explore");
+    // The guide being left may have moved the camera.
+    if (guide === "tour" || guideLayers) choosePreset(preset);
+    setGuideLayers(null);
+    setGuide(name);
+  };
+  // The twin on screen changed (another source): the tour's figures no longer describe it.
+  useEffect(() => {
+    if (guide === "tour" && !tourReady) closeGuide();
+  });
   // Shortcuts reuse the same handlers, role checks and command plane as the controls.
   useKeyboardShortcuts((key) => {
     if (key === "?") {
@@ -295,6 +348,7 @@ export default function App() {
       else if (eventsOpen) setEventsOpen(false);
       else if (routeOpen) closeRoute();
       else if (graphOpen) setGraphOpen(false);
+      else if (guide) closeGuide();
       else if (selected !== null) setSelected(null);
       else return false;
       return true;
@@ -308,7 +362,7 @@ export default function App() {
     if (/^[1-9]$/.test(key)) {
       const layer = layerInfo[Number(key) - 1];
       if (!layer) return false;
-      setLayers((v) => ({ ...v, [layer.id]: !v[layer.id] }));
+      editLayers((v) => ({ ...v, [layer.id]: !v[layer.id] }));
       return true;
     }
     switch (key.toLowerCase()) {
@@ -339,6 +393,13 @@ export default function App() {
         return true;
       case "e":
         setEventsOpen((v) => !v);
+        return true;
+      case "d":
+        toggleGuide("changes");
+        return true;
+      case "g":
+        if (!tourReady) return false;
+        toggleGuide("tour");
         return true;
     }
     return false;
@@ -385,8 +446,8 @@ export default function App() {
         haloOpen={haloOpen}
         onToggleHalo={() => setHaloOpen((value) => !value)}
         warning={warnings[0]}
-        layers={layers}
-        onLayer={(name, visible) => setLayers((v) => ({ ...v, [name]: visible }))}
+        layers={shownLayers}
+        onLayer={(name, visible) => editLayers((v) => ({ ...v, [name]: visible }))}
         cutaway={cutaway}
         onCutaway={setCutaway}
         routeOpen={routeOpen}
@@ -394,6 +455,8 @@ export default function App() {
         zonesDisabled={SHOWCASE || !bootstrap}
         zoneCount={scene?.geofences?.length ?? 0}
         onOpenZones={() => setZonesOpen(true)}
+        changesOpen={guide === "changes"}
+        onToggleChanges={() => toggleGuide("changes")}
         graphOpen={graphOpen}
         onToggleGraph={() => setGraphOpen((v) => !v)}
         mapRevision={bootstrap?.map_revision}
@@ -482,6 +545,56 @@ export default function App() {
           />
         )}
         <ViewportFooter />
+        {tourReady && guide === null && (
+          <button className="tour-start button primary" data-guide="tour" onClick={() => toggleGuide("tour")}>
+            <Icon name="route" size={18} />
+            Take the guided tour
+          </button>
+        )}
+        <Suspense fallback={null}>
+          {guide === "tour" && scene && (
+            <Tour
+              renderer={view.instance}
+              latest={latest}
+              scene={scene}
+              playback={
+                SHOWCASE && playback
+                  ? {
+                      paused,
+                      pause: () => playbackCommand("pause"),
+                      resume: () => playbackCommand("resume"),
+                    }
+                  : null
+              }
+              onLayers={setGuideLayers}
+              onClose={closeGuide}
+            />
+          )}
+        </Suspense>
+        {/* Its own boundary: in a shared one the tour stays mounted, hidden, while this code loads, and moves the camera again. */}
+        <Suspense fallback={null}>
+          {guide === "changes" && (
+            <ChangePanel
+              renderer={view.instance}
+              mapRevision={bootstrap?.map_revision}
+              onReport={(drawn) => {
+                if (!drawn && guideLayers) choosePreset(preset);
+                // The boxes need a calm background: the map, or the scan where there is no map.
+                setGuideLayers(
+                  drawn
+                    ? (Object.fromEntries(
+                        Object.keys(initialLayers).map((name) => [
+                          name,
+                          name === (bootstrap?.map_manifest_url ? "map" : "voxels"),
+                        ]),
+                      ) as Layers)
+                    : null,
+                );
+              }}
+              onClose={closeGuide}
+            />
+          )}
+        </Suspense>
         {graphOpen && (
           <PipelinePanel
             scene={scene}
@@ -489,7 +602,7 @@ export default function App() {
             dropped={session.stream.current?.dropped ?? 0}
             onStage={(name) => {
               const layer = moduleLayers[name];
-              if (layer) setLayers((v) => ({ ...v, [layer]: true }));
+              if (layer) editLayers((v) => ({ ...v, [layer]: true }));
             }}
             onClose={() => setGraphOpen(false)}
           />

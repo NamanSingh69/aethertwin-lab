@@ -52,6 +52,15 @@ class OBB:
         return A, A@self.center+np.tile(self.half_extents,2)
 
 
+def fit_box(points):
+    """(centre, size, rotation) of the box along the principal axes of the points, at least 0.10 m on every side."""
+    p=np.asarray(points,dtype=float); centered=p-p.mean(0)
+    _,basis=np.linalg.eigh(centered.T@centered/max(len(p)-1,1)); R=basis[:,::-1].copy()
+    if np.linalg.det(R)<0: R[:,-1]*=-1
+    local=centered@R; lo=local.min(0); hi=local.max(0)
+    return p.mean(0)+(lo+hi)/2@R.T,np.maximum(hi-lo,.10),R
+
+
 def obb_from_corners(corners):
     """Decode the SIGNS/product corner ordering returned by OBB.corners."""
     p=np.asarray(corners,dtype=np.float64).reshape(8,3)

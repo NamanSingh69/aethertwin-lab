@@ -5,7 +5,7 @@ test.describe("explainer", () => {
   test("walks through the stages and switches audience", async ({ page }) => {
     await page.goto("/explainer.html");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("live 3D copy");
-    await expect(page.getByText("Hardware: not tested", { exact: false }).or(page.getByText("No real sensors"))).toBeVisible();
+    await expect(page.getByText("Hardware: not verified", { exact: false }).or(page.getByText("No running service is connected"))).toBeVisible();
 
     await page.getByRole("button", { name: "Next step" }).click();
     await expect(page).toHaveURL(/#sensors$/);

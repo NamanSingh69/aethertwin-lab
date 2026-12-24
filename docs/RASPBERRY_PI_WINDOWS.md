@@ -5,7 +5,8 @@ LiDAR L2, Orbbec **Gemini 336L** (on a USB 2 cable), an ESP32-S3 status board,
 and the operator laptop (Windows 11, i9-13900H, RTX 4070 Laptop GPU) as the only
 processing host, reached over its Wi-Fi hotspot. There is no A2000 desktop in
 this setup; the wired addresses below are kept for a wired run. No Jetson is
-required. This is a setup handoff, not a verified distributed deployment;
+required. The steps for a session at the rig are in the runbook [`LAB_DAY.md`](LAB_DAY.md); this file is setup and
+background. This is a setup handoff, not a verified distributed deployment;
 bring-up measurements are in [`reports/hardware/pi/`](../reports/hardware/pi/README.md).
 
 ## Responsibilities and implementation boundary
@@ -176,6 +177,15 @@ cable and has not run. Uncompressed 16-bit
 depth at that profile is about61MB/s; additional uncompressed colour can exceed
 gigabit capacity. The bridge needs bounded queues, lossless depth compression,
 appropriate colour compression and measured resolution/rate budgets.
+
+## Driving the rig from the laptop (`tools/rig.py`)
+
+`rig.py` finds the Pi on the hotspot, remembers it in `.local/rig.json`, and wraps the bench steps; `--help` lists
+them. The capture node runs on the Pi as the systemd service `aethertwin-capture` (starts on boot once time sync is
+reached) with `config/profiles/hotspot.yaml`. The unit template has no `--bringup`; `rig.py node start|restart` adds it
+to `/etc/default/aethertwin-capture`, and `node restart --live` removes it (refused until a measured calibration is on
+both ends). `rig.py check --stop-node` stops the service for a device check and starts it again. The older
+`deployment/lab/lab_sync.sh` (`push-pi`, `push-secret`, `pi "command"`) still works with `PI=labpi@<lease>`.
 
 ## Raw-sensor transport (Pi capture node to Windows)
 
@@ -352,14 +362,9 @@ CAPTURE_CONFIG=config/profiles/hotspot.yaml ENABLE=1 bash deployment/lab/pi_boot
    while running it exits (`address_changed`) and restarts on the new address.
    Back to wired: `CAPTURE_CONFIG=config/system_config.yaml ENABLE=1 bash
    deployment/lab/pi_bootstrap.sh service`.
-4. On the laptop (it connects out to the Pi, so Windows needs no inbound rule):
-
-```powershell
-.\.venv\Scripts\python.exe -m command_center --mode live --config config\profiles\hotspot.yaml --capture-host 192.168.137.37
-```
-
-   `main.py` and `tools/record_raw.py` take the same `--capture-host`. A new
-   lease means a new `--capture-host`.
+4. On the laptop (it connects out to the Pi, so Windows needs no inbound rule), live mode takes
+   `--capture-host <lease>` and needs a commissioned `--twin`: the exact commands are runbook steps 8 and 10.
+   `main.py` and `tools/record_raw.py` take the same `--capture-host`. A new lease means a new `--capture-host`.
 
 What to watch (measured so far only for the 60 s parked run above; moving runs
 not yet): the node status

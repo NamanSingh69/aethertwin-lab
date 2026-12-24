@@ -1,0 +1,33 @@
+.scene-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.scene-label {
+  --mark: var(--blue);
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  padding: 4px 9px;
+  border: 1px solid var(--mark);
+  border-radius: 5px;
+  background: #0b141ff2;
+  color: #eaf3ff;
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.scene-label.appeared {
+  --mark: var(--mint);
+}
+.scene-label.disappeared {
+  --mark: var(--amber);
+  border-style: dashed;
+}
+.scene-label.chosen {
+  background: var(--mark);
+  color: #06101b;
+  font-weight: 600;
+}

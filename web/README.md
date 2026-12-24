@@ -13,8 +13,10 @@ npm run build
 
 The Python command-center service serves `web/dist` at its configured local
 address (normally `http://127.0.0.1:8080`). For frontend development, keep that
-service running and use `npm run dev`; Vite prints `http://127.0.0.1:5173` and
-proxies `/api` and `/ws` to port 8080. A port conflict fails visibly.
+service running, started with `--dev-origins` (it otherwise refuses the dev
+server's origin), and use `npm run dev`; Vite prints `http://127.0.0.1:5173` and
+proxies `/api` and `/ws` to port 8080. `npm run preview` uses the same port and
+needs the flag too. A port conflict fails visibly.
 
 To run the optional read-only integration test against a running service,
 set `AETHERTWIN_SERVICE_URL=http://127.0.0.1:8080` in the current shell, then run

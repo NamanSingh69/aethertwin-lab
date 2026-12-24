@@ -1,0 +1,48 @@
+{"seed": 300, "condition": "slow turns", "scans": 172, "built": true, "max_m": 0.0157052963449546, "final_m": 0.007717537648533159, "max_deg": 0.14811680155150025, "build_s": 44.2031312569743}
+{"seed": 300, "condition": "limit", "scans": 145, "built": true, "max_m": 0.01085413619621915, "final_m": 0.0029309923672803115, "max_deg": 0.16990818820499928, "build_s": 37.17494648898719}
+{"seed": 300, "condition": "5 Nov turns", "scans": 133, "built": true, "max_m": 0.011274587079767579, "final_m": 0.004948046616987486, "max_deg": 0.13457507643939912, "build_s": 36.115075926994905}
+{"seed": 300, "condition": "raised", "scans": 172, "built": true, "max_m": 0.012219405541960781, "final_m": 0.00729949911123458, "max_deg": 0.15268055159844332, "build_s": 39.80328342097346}
+{"seed": 300, "condition": "raised, tilted", "scans": 172, "built": true, "max_m": 0.015842652275395712, "final_m": 0.01105905270090758, "max_deg": 0.159831683333274, "build_s": 42.82693934999406}
+{"seed": 300, "condition": "raised, tilted, fast", "scans": 133, "built": true, "max_m": 0.013793183947466427, "final_m": 0.005546055325834678, "max_deg": 0.20418554306788406, "build_s": 34.31428535602754}
+{"seed": 301, "condition": "slow turns", "scans": 172, "built": true, "max_m": 0.011573954214855263, "final_m": 0.0027706025441095387, "max_deg": 0.0937341878071696, "build_s": 43.73795030999463}
+{"seed": 301, "condition": "limit", "scans": 145, "built": true, "max_m": 0.01364203824885768, "final_m": 0.004894964741475306, "max_deg": 0.10060868732274601, "build_s": 37.81553256401094}
+{"seed": 301, "condition": "5 Nov turns", "scans": 133, "built": true, "max_m": 0.012845040899900333, "final_m": 0.005830262812475588, "max_deg": 0.12358653880870729, "build_s": 34.78015694703208}
+{"seed": 301, "condition": "raised", "scans": 172, "built": true, "max_m": 0.010931229653511277, "final_m": 0.0040780870822958205, "max_deg": 0.06415283149577408, "build_s": 44.60944263800047}
+{"seed": 301, "condition": "raised, tilted", "scans": 172, "built": true, "max_m": 0.011602455188634416, "final_m": 0.0017515068585258016, "max_deg": 0.12254861925140868, "build_s": 45.03022522304673}
+{"seed": 301, "condition": "raised, tilted, fast", "scans": 133, "built": true, "max_m": 0.014682088929342444, "final_m": 0.005208236922112407, "max_deg": 0.07774160260507663, "build_s": 37.2081801679451}
+{"seed": 302, "condition": "slow turns", "scans": 172, "built": true, "max_m": 0.01471080557637814, "final_m": 0.006683922453534271, "max_deg": 0.10889219660565981, "build_s": 44.82514509494649}
+{"seed": 302, "condition": "limit", "scans": 145, "built": true, "max_m": 0.012165440846298795, "final_m": 0.004283694458232206, "max_deg": 0.10560290143160361, "build_s": 39.563951639982406}
+{"seed": 302, "condition": "5 Nov turns", "scans": 133, "built": true, "max_m": 0.016722565833216737, "final_m": 0.009388460638871594, "max_deg": 0.14507446974011756, "build_s": 38.46935849398142}
+{"seed": 302, "condition": "raised", "scans": 172, "built": true, "max_m": 0.018169250662790314, "final_m": 0.009111138521960127, "max_deg": 0.16479956930265466, "build_s": 46.978842221957166}
+{"seed": 302, "condition": "raised, tilted", "scans": 172, "built": true, "max_m": 0.017777597698230473, "final_m": 0.0111112793851872, "max_deg": 0.14688809355030927, "build_s": 48.97511514596408}
+{"seed": 302, "condition": "raised, tilted, fast", "scans": 133, "built": true, "max_m": 0.015640792517020528, "final_m": 0.008187450963907921, "max_deg": 0.1541861208381853, "build_s": 39.50869009504095}
+{"seed": 303, "condition": "slow turns", "scans": 172, "built": true, "max_m": 0.014648422758561493, "final_m": 0.009030174922176747, "max_deg": 0.15178315340098641, "build_s": 57.49650055804523}
+{"seed": 303, "condition": "limit", "scans": 145, "built": true, "max_m": 0.012049859158518693, "final_m": 0.00455458357342711, "max_deg": 0.13894352339029073, "build_s": 49.77584166399902}
+{"seed": 303, "condition": "5 Nov turns", "scans": 133, "built": true, "max_m": 0.015607526016653567, "final_m": 0.010875063078009978, "max_deg": 0.12159929673150766, "build_s": 46.04631405003602}
+{"seed": 303, "condition": "raised", "scans": 172, "built": true, "max_m": 0.009807067063480465, "final_m": 0.003066234423648632, "max_deg": 0.11995226897175033, "build_s": 54.917297998967115}
+{"seed": 303, "condition": "raised, tilted", "scans": 172, "built": true, "max_m": 0.01149070021442412, "final_m": 0.00530130325972829, "max_deg": 0.11816568507460068, "build_s": 57.2580176750198}
+{"seed": 303, "condition": "raised, tilted, fast", "scans": 133, "built": true, "max_m": 0.011143547888946507, "final_m": 0.005065436474410709, "max_deg": 0.17472775953771513, "build_s": 43.49480553896865}
+{"seed": 304, "condition": "slow turns", "scans": 172, "built": true, "max_m": 0.013523671932988094, "final_m": 0.008256060050913153, "max_deg": 0.24797983021101738, "build_s": 39.36089290300151}
+{"seed": 304, "condition": "limit", "scans": 145, "built": true, "max_m": 0.01511800241318693, "final_m": 0.011268677046945395, "max_deg": 0.18638350993240102, "build_s": 32.79682230495382}
+{"seed": 304, "condition": "5 Nov turns", "scans": 133, "built": true, "max_m": 0.01292799738737745, "final_m": 0.008247728732381427, "max_deg": 0.19617293145152417, "build_s": 30.671687612019014}
+{"seed": 304, "condition": "raised", "scans": 172, "built": true, "max_m": 0.011795326824195339, "final_m": 0.00905684449752988, "max_deg": 0.26785899148418824, "build_s": 35.36820762499701}
+{"seed": 304, "condition": "raised, tilted", "scans": 172, "built": true, "max_m": 0.01642268151708605, "final_m": 0.010997268489827133, "max_deg": 0.24273881177413228, "build_s": 37.31948756001657}
+{"seed": 304, "condition": "raised, tilted, fast", "scans": 133, "built": true, "max_m": 0.013690452690345151, "final_m": 0.011066171950497895, "max_deg": 0.23707040393236392, "build_s": 30.16305154201109}
+{"seed": 305, "condition": "slow turns", "scans": 172, "built": true, "max_m": 0.015165571125186454, "final_m": 0.005284675295190065, "max_deg": 0.17241954352924943, "build_s": 38.505405834002886}
+{"seed": 305, "condition": "limit", "scans": 145, "built": true, "max_m": 0.012420976656668857, "final_m": 0.006184239949843964, "max_deg": 0.14508270750272972, "build_s": 32.75266053597443}
+{"seed": 305, "condition": "5 Nov turns", "scans": 133, "built": true, "max_m": 0.010168432283646209, "final_m": 0.0031890746919408723, "max_deg": 0.127203582396087, "build_s": 30.82626339403214}
+{"seed": 305, "condition": "raised", "scans": 172, "built": true, "max_m": 0.01481675872180142, "final_m": 0.00785298452841983, "max_deg": 0.23973438632394364, "build_s": 36.93964932800736}
+{"seed": 305, "condition": "raised, tilted", "scans": 172, "built": true, "max_m": 0.012022243665251113, "final_m": 0.003667143041681027, "max_deg": 0.1404725214535949, "build_s": 40.334897424967494}
+{"seed": 305, "condition": "raised, tilted, fast", "scans": 133, "built": true, "max_m": 0.014118769633003802, "final_m": 0.004255350607080844, "max_deg": 0.16965064011369105, "build_s": 31.82354332500836}
+{"seed": 306, "condition": "slow turns", "scans": 172, "built": true, "max_m": 0.031499131460457096, "final_m": 0.013340291220212241, "max_deg": 0.39917420089014755, "build_s": 43.66207788401516}
+{"seed": 306, "condition": "limit", "scans": 145, "built": true, "max_m": 0.018412451387386723, "final_m": 0.007107139943232456, "max_deg": 0.28917511208715785, "build_s": 38.16119091794826}
+{"seed": 306, "condition": "5 Nov turns", "scans": 133, "built": true, "max_m": 0.016203514379073594, "final_m": 0.009016003455745571, "max_deg": 0.3042929536250676, "build_s": 35.524286881031}
+{"seed": 306, "condition": "raised", "scans": 172, "built": true, "max_m": 0.02824776780693777, "final_m": 0.012350303037331964, "max_deg": 0.41730220010782115, "build_s": 45.479691073996946}
+{"seed": 306, "condition": "raised, tilted", "scans": 172, "built": true, "max_m": 0.025875515911002272, "final_m": 0.010801872881937067, "max_deg": 0.30723555808233083, "build_s": 48.12022679299116}
+{"seed": 306, "condition": "raised, tilted, fast", "scans": 133, "built": true, "max_m": 0.021265663035870117, "final_m": 0.008891599392988338, "max_deg": 0.3434830748336515, "build_s": 39.785515188006684}
+{"seed": 307, "condition": "slow turns", "scans": 172, "built": true, "max_m": 0.011747547519643568, "final_m": 0.004733851947578507, "max_deg": 0.08180249892660371, "build_s": 53.303117288975045}
+{"seed": 307, "condition": "limit", "scans": 145, "built": true, "max_m": 0.013861677894128765, "final_m": 0.009537831162073079, "max_deg": 0.11217977819052359, "build_s": 46.45648422901286}
+{"seed": 307, "condition": "5 Nov turns", "scans": 133, "built": true, "max_m": 0.011475124893765624, "final_m": 0.008247666897436496, "max_deg": 0.1668131444871299, "build_s": 42.45225739100715}
+{"seed": 307, "condition": "raised", "scans": 172, "built": true, "max_m": 0.014351043649929209, "final_m": 0.002645363863354404, "max_deg": 0.16953456721514812, "build_s": 49.64196333795553}
+{"seed": 307, "condition": "raised, tilted", "scans": 172, "built": true, "max_m": 0.015109365716864071, "final_m": 0.005662569971284429, "max_deg": 0.11854361330574611, "build_s": 52.34252222703071}
+{"seed": 307, "condition": "raised, tilted, fast", "scans": 133, "built": true, "max_m": 0.01518291913956677, "final_m": 0.006511901423114399, "max_deg": 0.19357934872899624, "build_s": 41.627718056959566}

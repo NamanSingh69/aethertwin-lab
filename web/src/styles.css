@@ -2517,3 +2517,25 @@ kbd {
   opacity: 0.5;
   cursor: not-allowed;
 }
+.tour-start {
+  position: absolute;
+  z-index: 5;
+  bottom: 38px;
+  left: 50%;
+  min-height: 44px;
+  padding: 0 18px;
+  transform: translateX(-50%);
+  background: #2b6cb5;
+  font-size: 14px;
+}
+main:has(.tour-start) .map-progress {
+  bottom: 96px;
+}
+@media (max-width: 1300px) {
+  .tour-start {
+    bottom: 84px;
+  }
+  main:has(.tour-start) .map-progress {
+    bottom: 140px;
+  }
+}

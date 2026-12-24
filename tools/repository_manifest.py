@@ -10,6 +10,23 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "SOURCE_MANIFEST.json"
 
 
+def staged_blobs(root, objects):
+    """Yield each object's bytes, in order, from one `git cat-file --batch` (a process per file took over 100 s)."""
+    with subprocess.Popen(["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
+        for name in objects:
+            git.stdin.write(name.encode("ascii") + b"\n")
+            git.stdin.flush()
+            header = git.stdout.readline().split()
+            if len(header) != 3 or header[1] != b"blob":
+                raise RuntimeError(f"git cannot read staged object {name}: {header}")
+            size = int(header[2])
+            data = git.stdout.read(size)
+            if len(data) != size or git.stdout.read(1) != b"\n":
+                raise RuntimeError(f"git returned a truncated staged object {name}")
+            yield data
+        git.stdin.close()
+
+
 def inventory(root=ROOT, index=False):
     """Hash the working tree (default, what --check verifies) or, with index=True, the staged blobs.
 
@@ -25,13 +42,12 @@ def inventory(root=ROOT, index=False):
                 meta, name = record.split("\t", 1)
                 staged[name] = meta.split()[1]
     entries = {}
-    for name in sorted(filter(None, names)):
-        if name == MANIFEST.name:
-            continue
-        if index:
-            data = subprocess.check_output(["git", "cat-file", "blob", staged[name]], cwd=root)
+    names = [name for name in sorted(filter(None, names)) if name != MANIFEST.name]
+    if index:
+        for name, data in zip(names, staged_blobs(root, [staged[name] for name in names])):
             entries[name] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-            continue
+        names = []
+    for name in names:
         path = root / name
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()

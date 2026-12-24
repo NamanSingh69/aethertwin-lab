@@ -6,7 +6,7 @@ separate, explicitly empty-room sensor acquisition, not access to a scene mesh.
 from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
-import json,time,threading,tempfile,uuid,shutil,hashlib
+import json,time,threading,tempfile,uuid,shutil,hashlib,sqlite3
 from collections import deque
 import numpy as np
 import psutil
@@ -26,12 +26,14 @@ from perception_ml.inference_engine import InferenceEngine
 from perception_ml.gpu_keepalive import GpuKeepAlive
 from perception_ml.eigen_descriptors import cluster_points,eigen_descriptors
 from tracking_and_navigation.kalman_9dof_tracker import KalmanMultiObjectTracker
+from tracking_and_navigation.geometry import fit_box
 from tracking_and_navigation.risk_and_geofence import RiskGeofenceEngine
 from tracking_and_navigation.traffic_heatmap import TrafficHeatmap
 from tracking_and_navigation.safe_corridor_planner import PlannerGrid,SafeCorridorPlanner
 from tracking_and_navigation.observed_navigation import integrate_commissioning_frame
 from ingestion.sweep_merge import merge_sweeps
 from slam_and_twin.imu_static_init import resolve_auto_bias
+from slam_and_twin.global_relocalization import TwinSearchIndex,TwinEvidence,parked_global_search,parked_fits,parked_decision,far_tie,scan_and_rays,usable_returns,ParkedRecheck
 
 
 def imu_accel_bias(config):
@@ -50,18 +52,23 @@ def imu_accel_bias(config):
     return bias
 
 
-def trajectory_summary(poses,max_step_m=.5):
+def trajectory_summary(poses,max_step_m=.5,gaps=()):
     """Path length, start-to-end distance and scan-to-scan jumps of a commissioning trajectory.
 
     A pushed cart moves well under 0.5 m between scans (<= 4 sweeps, ~0.33 s); larger jumps mean registration
-    failed. One sweep per scan drifted 13.7 m on the real stationary L2 recording.
+    failed. One sweep per scan drifted 13.7 m on the real stationary L2 recording. Across a marked capture gap
+    (gaps: [{'scan','seconds'}]) the cart may have walked on at up to 1 m/s, so that step gets that much more room.
     """
     positions=np.array([np.asarray(p,float)[:3,3] for p in poses]).reshape(-1,3)
     steps=np.linalg.norm(np.diff(positions,axis=0),axis=1) if len(positions)>1 else np.zeros(0)
+    limit=np.full(len(steps),float(max_step_m));gap_steps=[]
+    for g in gaps:
+        limit[g['scan']-1]+=g['seconds'];gap_steps.append({'scan':g['scan'],'seconds':g['seconds'],'moved_m':float(steps[g['scan']-1])})
     summary={'scans':len(positions),'path_m':float(steps.sum()),'start_to_end_m':float(np.linalg.norm(positions[-1]-positions[0])) if len(positions) else 0.,
-             'max_step_m':float(steps.max()) if len(steps) else 0.,'suspect_jumps':int((steps>max_step_m).sum()),'max_step_limit_m':max_step_m}
+             'max_step_m':float(steps.max()) if len(steps) else 0.,'suspect_jumps':int((steps>limit).sum()),'max_step_limit_m':max_step_m,'gap_steps':gap_steps}
     message=(f"Trajectory: {summary['scans']} scans, path {summary['path_m']:.2f} m, start to end {summary['start_to_end_m']:.2f} m, "
              f"largest step {summary['max_step_m']:.3f} m")
+    for g in gap_steps:message+=f"; {g['moved_m']:.2f} m during a {g['seconds']:.1f} s capture gap (scan {g['scan']}, matched without IMU: compare the map there with the room)"
     if summary['suspect_jumps']:message+=f"; WARNING: {summary['suspect_jumps']} step(s) over {max_step_m} m, faster than a pushed cart: registration probably failed (use --sweeps-per-scan 4, config/profiles/hotspot_build.yaml)"
     summary['message']=message;return summary
 
@@ -172,7 +179,7 @@ def _build_assets_into(frames,path,config,progress=print):
         if static_init and static_init.get('gravity_up_world') is not None:twin.gravity_up=np.asarray(static_init['gravity_up_world'],float)
         try:
             twin.build(merge_sweeps(stream,per_scan))
-            trajectory=trajectory_summary(twin.poses);progress(trajectory['message'])
+            trajectory=trajectory_summary(twin.poses,gaps=twin.report['commissioning']['capture_gaps']);progress(trajectory['message'])
             twin.report.setdefault('commissioning',{}).update(trajectory=trajectory,sweeps_per_scan=per_scan,imu_accel_bias=None if accel_bias is None else np.asarray(accel_bias,float).tolist(),imu_static_init=static_init)
         finally:recorder.close()
         tile_limits={key:twin.budgets[key] for key in ('tile_size','max_resident_tiles','max_resident_bytes','max_disk_bytes','sqlite_cache_bytes')}
@@ -272,16 +279,15 @@ def detections_from_prediction(prepared,probabilities,flow,embeddings,diff,confi
         for cluster in np.unique(clusters):
             if cluster<0:continue
             ids=selected[clusters==cluster];p=xyz[ids].astype(float)
-            centered=p-p.mean(0)
-            _,basis=np.linalg.eigh(centered.T@centered/max(len(p)-1,1));R=basis[:,::-1].copy()
-            if np.linalg.det(R)<0:R[:,-1]*=-1
-            local=centered@R;lo=local.min(0);hi=local.max(0)
-            position=p.mean(0)+(lo+hi)/2@R.T;size=np.maximum(hi-lo,.10)
+            position,size,R=fit_box(p)
             prob=probabilities[ids].mean(0);mean_flow=flow[ids].mean(0)
             variance=float(np.var(flow[ids],axis=0).mean()+.0025)
             eigen=eigen_descriptors(p).mean(0)
             detections.append(Detection3D(position,size,R,prob,mean_flow,embeddings[ids].mean(0),p,eigen,flow_valid,variance))
     return detections
+
+
+PARKED_ERRORS=(ValueError,RuntimeError,MemoryError,OSError,sqlite3.Error)  # what reading or matching the twin at a parked start can raise
 
 
 class LabPipeline:
@@ -301,6 +307,7 @@ class LabPipeline:
             config['perception'].get('range_image_height',24),config['perception'].get('range_image_width',96),
             config['perception'].get('camera_feature_height'),config['perception'].get('camera_feature_width'),
             config['perception'].get('compile',False),gpu_prepare=config['perception'].get('gpu_prepare',False))
+        if str(config['device']).startswith('cuda'):self.inference.warm_up()  # the first GPU frame took 940 ms inside a live run
         # Opt-in (C46), off at 0: a GPU load thread that holds the laptop GPU's clocks between live frames (costs ~8-20 W;
         # the owner's power setting is the preferred fix). None when off or without CUDA (warns); stopped in close().
         self.gpu_keepalive=GpuKeepAlive.from_config(config)
@@ -319,12 +326,14 @@ class LabPipeline:
                 **map_args,**config['mapping'].get('tile_budgets',{}))
         else:self.occupancy=SparseMultiReturnVoxelMap(config['mapping']['voxel_size'],config['mapping']['decay_rate'],**map_args)
         self.deskewer=None;self._station_pose=None;self._parked_sweeps=[];self._parked_localization=None
+        self._parked_imu=[];self._parked_index=None;self._recheck=self._new_recheck(config,mobile);self._parked_start=1;self._parked_told=False;self._recheck_told='ok'
         self.deskew_reseeds=0;self._acquisition_segment=None
         reference=transform_points(inverse(twin.floor_transform),twin.points) if mobile and not tiled_reference else None
         self.odometry=ICPPoseGraph(reference_points=reference)
         self._tiled_reference=tiled_reference;self._reference_center=None
         self.tracker=KalmanMultiObjectTracker(model=config['tracking']['model'],person_confirm_frames=config['tracking'].get('person_confirm_frames',1),
-            person_confirm_window=config['tracking'].get('person_confirm_window',1))
+            person_confirm_window=config['tracking'].get('person_confirm_window',1),
+            established_first=config['tracking'].get('established_first',False),stable_people=config['tracking'].get('stable_people',False))
         self.risk=RiskGeofenceEngine()
         observed=getattr(static_map,'observed_bounds',None)
         heat_bounds=config['planning']['bounds'][:4] if observed is None else np.asarray(observed)[:4]
@@ -443,6 +452,53 @@ class LabPipeline:
         return self.planner.grid
 
     PARKED_SWEEPS=4;PARKED_ATTEMPTS=5
+    PARKED_NEXT='Move the cart to the start mark and select Live again; if the furniture has changed since mapping, record a new map.'
+    def _tell_operator(self,text):
+        """Into the alerts the studio already lists. Numbered per start: it shows each distinct text only once."""
+        line=f'[LOCALIZATION] start {self._parked_start}: {text}';self._parked_told=True
+        if line not in self.alert_log:self.alert_log.append(line)
+
+    def _tell_recheck(self):
+        """One event per change of the bump check; numbered by check, because the studio shows each distinct text once."""
+        report=self._recheck.report;status=report['status']
+        if status==self._recheck_told:return
+        self._recheck_told=status
+        self._tell_operator(f"check {report['checks']}: "+('the station is confirmed again.' if status=='ok' else
+            f"{report['reason']}. {self.PARKED_NEXT}" if status=='moved' else
+            f"{report['reason']}, perhaps people or objects hide the room. Step away from the cart and wait: it recovers by itself. "
+            "If it does not, move the cart to the start mark and select Live again."))
+
+    @staticmethod
+    def _new_recheck(config,mobile):
+        """Opt-in bump detection: the held station is re-registered on a worker thread and never silently moved."""
+        live=config.get('live') or {}
+        if mobile or not live.get('parked_relocalize') or float(live.get('parked_recheck_seconds') or 0)<=0:return None
+        return ParkedRecheck(live['parked_recheck_seconds'],live.get('parked_recheck_move_m',.1),
+            live.get('parked_recheck_move_deg',3.),live.get('parked_recheck_strikes',3))
+
+    def _parked_twin_points(self,pose):
+        """Twin surfaces around a station, in the raw commissioning world."""
+        if self._tiled_reference:
+            center=transform_points(self.twin.floor_transform,pose[:3,3][None])[0]
+            measured=self.twin.load_local_points(center,float(self.config['mapping'].get('localization_radius_m',8.)),self.config['mapping'].get('localization_max_points',100000))
+        else:measured=self.twin.points
+        return transform_points(inverse(self.twin.floor_transform),np.asarray(measured,float))
+
+    def _parked_search(self,cloud,imu,imu_to_lidar):
+        """(pose or None, report, candidate poses) of the prior-free search of the whole twin. Takes seconds."""
+        try:
+            if self._parked_index is None:self._parked_index=TwinSearchIndex(self.twin.points)
+            return parked_global_search(cloud,imu,imu_to_lidar,self.twin.floor_transform,self._parked_index,self.deskewer.accel_bias)
+        except PARKED_ERRORS as error:return None,{'accepted':False,'reason':str(error) or type(error).__name__,'elapsed_s':0.},[]
+
+    def restart_parked_localization(self):
+        """The operator moved the parked cart: forget the station; the next sweep starts again from the source's prior."""
+        with self.lock:
+            self.deskewer=None;self._station_pose=None;self._parked_sweeps=[];self._parked_imu=[];self._parked_localization=None
+            if self._recheck is not None:self._recheck.close();self._recheck=self._new_recheck(self.config,self.mobile)  # forget the bump
+            self.alert_log=deque((a for a in self.alert_log if not a.startswith('[LOCALIZATION]')),maxlen=12)
+            self._parked_start+=1;self._parked_told=False;self._recheck_told='ok'
+
     def _relocalize_parked(self,frame):
         """Live parked run: localize the station once against the twin from PARKED_SWEEPS merged sweeps.
 
@@ -451,25 +507,56 @@ class LabPipeline:
         the sweeps (all expressed at the same held station) are merged first. Outside the trust region the prior
         is kept and the run reports localization as invalid instead of guessing.
         """
-        self._parked_sweeps.append(np.asarray(frame.lidar_points[:,:3],float))
         attempts=0 if self._parked_localization is None else self._parked_localization['attempts']
-        if len(self._parked_sweeps)<self.PARKED_SWEEPS or attempts>=self.PARKED_ATTEMPTS:return
+        if attempts>=self.PARKED_ATTEMPTS:return  # spent: keep nothing more (30 minutes of sweeps was ~0.5 GB)
+        self._parked_sweeps.append(np.asarray(frame.lidar_points[:,:3],float))
+        self._parked_imu.extend(frame.imu_samples)  # gravity for the search
+        if len(self._parked_sweeps)<self.PARKED_SWEEPS:return
         cloud=np.concatenate(self._parked_sweeps);self._parked_sweeps=[];prior=self._station_pose
+        imu=self._parked_imu;self._parked_imu=[]
         report={'sweeps':self.PARKED_SWEEPS,'attempts':attempts+1,'accepted':False,'prior_pose':prior.tolist()}
+        live=self.config.get('live') or {};found=None;caution=None;began=time.perf_counter()
         try:
-            if self._tiled_reference:
-                center=transform_points(self.twin.floor_transform,prior[:3,3][None])[0]
-                measured=self.twin.load_local_points(center,float(self.config['mapping'].get('localization_radius_m',8.)),self.config['mapping'].get('localization_max_points',100000))
-            else:measured=self.twin.points
-            reference=prepare_reference(transform_points(inverse(self.twin.floor_transform),np.asarray(measured,float)),.12)
-            pose,diag=point_to_plane_icp(cloud,None,prior,max_distance=.45,voxel=.12,reference=reference)
-            correction=se3_log(inverse(prior)@pose)
-            report.update(fitness=float(diag['fitness']),rmse_m=float(diag['rmse']),information_rank=int(diag['information_rank']),
-                          correction_m=float(np.linalg.norm(correction[3:])),correction_deg=float(np.degrees(np.linalg.norm(correction[:3]))))
-            if diag['fitness']<.3 or diag['rmse']>.15 or diag['information_rank']<6:report['reason']='insufficient overlap with the twin'
-            elif report['correction_m']>1. or report['correction_deg']>20.:report['reason']='correction exceeds the parked trust region (1 m, 20 deg)'
-            else:report['accepted']=True;self._station_pose=pose
-        except ValueError as error:report['reason']=str(error)
+            # A good ICP fit is not proof (it has converged 3.4 m and 90 deg wrong, and 0.7 m wrong from inside the trust
+            # region): fit from many starts, and refuse unless one pose clearly explains the scan best.
+            measured=self._parked_twin_points(prior);evidence=TwinEvidence(measured)
+            fits=parked_fits(cloud,prepare_reference(measured,.12),evidence,prior);rivals=[]
+            if live.get('parked_cross_check',True) and parked_decision(fits)[0] is not None:
+                # Before accepting, compare with the best places anywhere in the twin (live.parked_cross_check: false saves the seconds).
+                found=self._parked_search(cloud,imu,frame.imu_to_lidar);scan,rays=scan_and_rays(usable_returns(cloud))
+                rivals=[(float(np.subtract(*evidence.score(scan,rays,pose))),pose) for pose in found[2]]
+                report['cross_check']={'done':bool(found[2]),'elapsed_s':found[1]['elapsed_s'],**({} if found[2] else {'reason':found[1]['reason']})}
+            pose,reason,rival=parked_decision(fits,rivals)
+            if fits:report.update({key:value for key,value in fits[0].items() if key not in ('pose','score')},score=fits[0]['score'],rival_score=rival)
+            if pose is None:report['reason']=reason
+            else:
+                report['accepted']=True;self._station_pose=pose;tie=far_tie(fits,rivals)
+                if tie is not None:
+                    report['cross_check']['far_tie_m']=tie
+                    caution=f'a place {tie:.1f} m away fits as well (the room looks alike there)'
+                elif found is not None and not found[2]:
+                    caution=f"not compared with the rest of the map ({found[1]['reason']})"
+        except PARKED_ERRORS as error:report['reason']=str(error) or type(error).__name__  # e.g. MapBudgetExceeded: a refused attempt, not an endless one
+        if live.get('global_relocalize'):
+            report['method']='prior_icp'
+            if not report['accepted']:
+                # Opt-in: when the prior-based attempt fails, take the pose the search accepts on its own criteria.
+                report['method']='global_search';report['prior_reason']=report.pop('reason',None)
+                for key in ('fitness','rmse_m','information_rank','correction_m','correction_deg','inlier','violation','score','rival_score'):report.pop(key,None)
+                pose,search,_=found or self._parked_search(cloud,imu,frame.imu_to_lidar);report['global']=search
+                if pose is None:report['reason']=search['reason']
+                else:
+                    report.update(accepted=True,correction_m=float(np.linalg.norm(pose[:3,3]-prior[:3,3])),
+                                  correction_deg=float(np.degrees(Rotation.from_matrix(prior[:3,:3].T@pose[:3,:3]).magnitude())))
+                    self._station_pose=pose
+        report['elapsed_s']=time.perf_counter()-began
+        left=self.PARKED_ATTEMPTS-report['attempts']
+        if not report['accepted']:
+            if not left:self._tell_operator(f"gave up after {report['attempts']} attempts, {report['reason']}. {self.PARKED_NEXT}")
+            elif not self._parked_told:
+                self._tell_operator(f"refused, {report['reason']}. Keep the cart still: it tries up to {left} more times. If none is accepted: {self.PARKED_NEXT}")
+        elif caution:self._tell_operator(f"accepted on attempt {report['attempts']}, but {caution}. Check that the cart really stands on the start mark.")
+        elif report['accepted'] and self._parked_told:self._tell_operator(f"accepted on attempt {report['attempts']}.")
         self._parked_localization=report
 
     def _reseed_reason(self,raw_frame):
@@ -513,6 +600,10 @@ class LabPipeline:
         localization_valid=not self.mobile
         if not self.mobile and (self.config.get('live') or {}).get('parked_relocalize'):
             localization_valid=bool(self._parked_localization and self._parked_localization['accepted'])
+        if self._recheck is not None and localization_valid:
+            localization_valid=self._recheck.update(aligned_time,frame.lidar_points,self._station_pose,
+                lambda:self._parked_twin_points(self._station_pose))
+            self._tell_recheck()
         if self.mobile and len(frame.lidar_points)>=30:
             if self._tiled_reference:
                 center=transform_points(self.twin.floor_transform,pose[:3,3][None])[0]
@@ -655,6 +746,7 @@ class LabPipeline:
             'map_storage':self.occupancy.cells.statistics() if hasattr(self.occupancy.cells,'statistics') else {'type':'in_memory_reference'},
             'traffic_grid':{'bounds_xy':self.heatmap.bounds,'resolution_m':self.heatmap.resolution,'decay_seconds':self.heatmap.decay_seconds}}
         if self._parked_localization is not None:diagnostics['parked_localization']=dict(self._parked_localization)
+        if self._recheck is not None:diagnostics['parked_recheck']=dict(self._recheck.report)
         if self.mobile:
             diagnostics['localization']={key:value for key,value in self.odometry.last_diagnostics.items() if np.isscalar(value)}
         state=TwinMasterFrameState(raw_frame.frame_id,aligned_time,1000/max(latency,.001),pose,tuple(entities),
@@ -691,6 +783,7 @@ class LabPipeline:
         try:
             if getattr(self,'gpu_keepalive',None) is not None:self.gpu_keepalive.stop()
         except Exception as exc:failures.append(exc)
+        if getattr(self,'_recheck',None) is not None:self._recheck.close()  # before the twin it may still be reading
         for resource in (getattr(self,'occupancy',None),getattr(self,'static_map',None),getattr(self,'twin',None),self._owned_map_cache):
             try:
                 if hasattr(resource,'close'):resource.close()

@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CHAPTERS, MEASUREMENTS, ONE_LINER, PITCH, PROOF, ROADMAP } from "../src/explainer/content";
+import { CHAPTERS, EVIDENCE_LABEL, MEASUREMENTS, ONE_LINER, PITCH, PROOF, ROADMAP } from "../src/explainer/content";
 import {
   LOG_ODDS,
   applyBeam,
@@ -23,16 +23,37 @@ describe("explainer content", () => {
     for (const m of MEASUREMENTS) expect(existsSync(resolve(repo, m.source)), m.source).toBe(true);
   });
 
+  it("calls the rehearsal data bench data, as its report does", () => {
+    expect(readFileSync(resolve(repo, "reports/rehearsal/README.md"), "utf8")).toContain("bench recording");
+    expect(EVIDENCE_LABEL.recorded).toContain("bench");
+    for (const m of MEASUREMENTS.filter((m) => /rehears/i.test(m.label))) expect(m.where).toBe("recorded");
+  });
+
   it("points every chapter at code that exists", () => {
     for (const chapter of CHAPTERS)
       for (const path of chapter.code) expect(existsSync(resolve(repo, path)), path).toBe(true);
   });
 
-  it("makes no hardware or accuracy claims", () => {
+  it("makes no accuracy claim and keeps the open items visible", () => {
     const text = JSON.stringify([ONE_LINER, PITCH, CHAPTERS, MEASUREMENTS, PROOF, ROADMAP]).toLowerCase();
     for (const phrase of ["verified", "millimet", "guarantee", "zero-copy", "without dropping", "certified", "100% "])
       expect(text, phrase).not.toContain(phrase);
-    expect(PROOF.some((p) => p.status === "not_yet" && /real sensors/i.test(p.item))).toBe(true);
+    // Real sensors have run (LiDAR-only) since the lab day: partly done, with the camera named as not fused.
+    const status = (item: RegExp) => PROOF.find((p) => item.test(p.item));
+    expect(status(/real sensors/i)).toMatchObject({ status: "partial", detail: expect.stringMatching(/not fused/) });
+    for (const open of [/calibration/i, /accuracy/i, /latency/i, /30-minute/i, /status light/i, /driving/i])
+      expect(status(open)?.status, String(open)).toBe("not_yet");
+  });
+
+  it("labels a figure as the real rig only when the lab report is its source", () => {
+    const lab = MEASUREMENTS.filter((m) => m.where === "lab");
+    expect(lab.length).toBeGreaterThan(0);
+    for (const m of lab) {
+      expect(m.source).toMatch(/^reports\/lab\//);
+      expect(m.note).toContain("LiDAR-only");
+      const report = readFileSync(resolve(repo, m.source), "utf8");
+      expect(report).toContain(`p50 ${m.after}`);
+    }
   });
 
   it("uses only studio layers that exist", () => {
@@ -84,6 +105,15 @@ describe("explainer math ports", () => {
     applyBeam(grid, 5, [0.5, 0.5], [3.5, 0.5]);
     const expected = [LOG_ODDS.free, LOG_ODDS.free, LOG_ODDS.free, LOG_ODDS.hit, 0];
     grid.slice(0, 5).forEach((value, i) => expect(value).toBeCloseTo(expected[i], 6));
+  });
+
+  it("uses the decay the shipped configuration sets, in the lab and in the text", () => {
+    const config = readFileSync(resolve(repo, "config/system_config.yaml"), "utf8");
+    const shipped = Number(config.match(/^mapping:\r?\n(?: +.*\r?\n)*? +decay_rate: ([\d.]+)/m)![1]);
+    expect(LOG_ODDS.decay).toBe(shipped);
+    const mapping = CHAPTERS.find((chapter) => chapter.id === "mapping")!;
+    expect(mapping.engineer).toContain(`decay by ${shipped} per 0.1 s (config/system_config.yaml)`);
+    expect(mapping.code).toContain("config/system_config.yaml");
   });
 
   it("puts deskewed points back on the room walls", () => {

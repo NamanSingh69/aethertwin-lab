@@ -8,9 +8,14 @@ import open3d as o3d
 import cv2
 from core.se3_math import transform_points,inverse,so3_exp
 from .icp_pose_graph import as_cloud,ICPPoseGraph,point_to_plane_icp,global_registration
+from .global_relocalization import gap_join,_voxel_first
 from .imu_deskew import ContinuousTimeIMUDeskewer
 from ingestion.recorder_replayer import FrameRecorder,FrameReplaySequence,frame_nbytes
 from .tiled_reconstruction import DiskPointCloud,TSDFTileArchive,reconstruct_tsdf_tiles
+
+
+# A segment start this long after the previous sweep is a hole in the capture, not jitter.
+MAX_HOLE_SECONDS=.05
 
 
 def stationary_capture_declared(frame):
@@ -18,6 +23,47 @@ def stationary_capture_declared(frame):
     return bool(frame.diagnostics.get('commissioning_stationary',False)) or (
         bool(frame.diagnostics.get('pose_prior_valid',False)) and
         frame.diagnostics.get('pose_prior_source')=='commissioning station calibration')
+
+
+GAP_JOIN_WORDS={'clear':'the join is clearly the best match','ambiguous':'the join is AMBIGUOUS',
+    'no_match':'the join DOES NOT MATCH','not_checked':'the join COULD NOT BE CHECKED'}
+
+
+MAX_FLOOR_LEAN=2.  # degrees between a measured floor and gravity from the resting IMU
+MAX_SPEED=4.  # m/s between two scans of a moving commissioning; a brisk walk is 2
+WEAK_DIRECTION=.03  # synthetic: rooms score 0.12 and more, a bare corridor of 12 m 0.06, of 20 m 0.02, of 40 m 0.005
+
+
+def weak_direction_line(report):
+    """The warning about scans that could slide along the room (a long bare corridor) or up and down (too little ceiling), or None."""
+    found=report.get('commissioning',{});scans=found.get('weak_direction_scans')
+    if not scans:return None
+    if 2*len(found.get('weak_direction_vertical',[]))>len(scans):
+        return (f'WARNING: {len(scans)} scans (first {scans[0]}, last {scans[-1]}) could slide up or down: too little of the ceiling was seen. '
+            'Heights are not reliable. Keep the space above the scanner clear and record again.')
+    return (f'WARNING: {len(scans)} scans (first {scans[0]}, last {scans[-1]}) could slide in one direction: the walls there look the same all along. '
+        'Lengths along that direction are not reliable. Put boxes along the way and record again.')
+
+
+def level_line(report):
+    """The warning about a map whose level was only assumed (no measured floor, no gravity from the IMU), or None."""
+    fit=report.get('floor_fit') or {}
+    if fit.get('method')!='declared_lidar_height' or fit.get('up_direction')=='gravity':return None
+    return ('WARNING: no floor was measured and gravity from the IMU was not used, so the map assumes the scanner was level: if it leaned, '
+        'the whole map leans as much. Build with live.imu_accel_bias: auto from a recording that starts with 3 s of standing still.')
+
+
+def gap_join_lines(report):
+    """What a build says about its capture gaps, one printable line each (from report or reconstruction.json)."""
+    lines=[]
+    for gap in report.get('commissioning',{}).get('capture_gaps',[]):
+        join=gap.get('join')
+        if join is None:continue
+        head=f"GAP CHECK: {gap['seconds']:.1f} s capture gap before scan {gap['scan']}: {GAP_JOIN_WORDS[join['verdict']]}"
+        shift='' if join.get('settled_m') is None else f"; alone, this scan would shift {join['settled_m']:.2f} m"  # absent in reports from before it was measured
+        if join['verdict']=='clear':lines.append(f"{head} (searched everywhere within {join['reach_m']:.1f} m{shift}).")
+        else:lines.append(f"WARNING: {head}: {join['reason']}. Check the map there against the room; preferably record again.")
+    return lines
 
 
 def rectify_rgbd_for_tsdf(rgb,depth,calibration):
@@ -68,22 +114,22 @@ def fit_floor_transform(points,normals=None,voxel_size=.08,*,sensor_positions=No
         height=float(declared_lidar_height)
         if not .05<=height<=3.:raise ValueError('Declared LiDAR height must lie in [0.05, 3] m')
         n=up if up[2]>0 else -up;base=float(np.median(sensors@n))
-        return _floor_from_normal(n,height-base,{'method':'declared_lidar_height','measured':False,'declared_lidar_height_m':height,
+        return _floor_from_normal(n,height-base,{'method':'declared_lidar_height','measured':False,'declared_lidar_height_m':height,'up_direction':'assumed' if gravity_up is None else 'gravity',
             'reason_no_measured_floor':reason,'support_points':0})
     if len(p)<30:raise ValueError("Floor calibration requires at least 30 measured points")
     if normals is None:
         cloud=as_cloud(p,0);cloud.estimate_normals(o3d.geometry.KDTreeSearchParamHybrid(radius=max(.35,4*voxel_size),max_nn=40));normals=np.asarray(cloud.normals)
-    horizontal=p[np.abs(np.asarray(normals)[:,2])>.85]
+    horizontal=p[np.abs(np.asarray(normals)@up)>.85]  # heights below are along up: exactly z when no gravity is known
     if sensors is not None and len(sensors):
         # A floor is clearly below the LiDAR (>= 5 cm under the lowest sensor position); anything higher is not floor.
-        horizontal=horizontal[horizontal[:,2]<sensors[:,2].min()-.05]
+        horizontal=horizontal[horizontal@up<(sensors@up).min()-.05]
     if len(horizontal)<20:
         if sensors is not None:return declared('No measured horizontal support below the sensor (an upright L2 does not see the floor)')
         raise ValueError("No measured gravity-horizontal floor support")
     # The low quantile avoids below-floor outliers while rejecting upper bench
     # surfaces. Heights are relative, so scanner-origin recordings at -1.6m work.
-    cutoff=np.quantile(horizontal[:,2],.35)+max(.05,voxel_size)
-    candidate=horizontal[horizontal[:,2]<=cutoff]
+    cutoff=np.quantile(horizontal@up,.35)+max(.05,voxel_size)
+    candidate=horizontal[horizontal@up<=cutoff]
     plane,inliers=as_cloud(candidate,0).segment_plane(max(.025,voxel_size*.2),3,500)
     n=np.asarray(plane[:3]);d=float(plane[3])
     if n[2]<0:n=-n;d=-d
@@ -91,6 +137,11 @@ def fit_floor_transform(points,normals=None,voxel_size=.08,*,sensor_positions=No
     if n[2]<.9 or len(support)<20:
         if sensors is not None:return declared('Measured floor candidate failed gravity/support checks')
         raise ValueError("Floor fit failed gravity/support checks")
+    if sensors is not None and len(sensors):
+        # 5 Nov cart: 42 returns gave a 'floor' 4 cm above the LiDAR and 3.7 degrees off gravity, and the map leaned with it.
+        off=0. if gravity_up is None else float(np.degrees(np.arccos(np.clip(n@up,-1,1))))
+        if np.median(sensors@n)+d<.05:return declared('The fitted floor would pass above the LiDAR')
+        if off>MAX_FLOOR_LEAN:return declared(f'The fitted floor leans {off:.1f} degrees from gravity')
     support_span=np.ptp(support[:,:2],axis=0);scene_span=np.maximum(np.ptp(p[:,:2],axis=0),1e-6)
     if min(support_span)<.5 or np.prod(support_span)<.15*np.prod(scene_span):
         if sensors is not None:return declared('Measured floor has insufficient spatial coverage')
@@ -139,10 +190,14 @@ class StaticTwinBuilder:
         self.watertight_mesh=o3d.geometry.TriangleMesh()
         o3d.utility.random.seed(self.seed)
         graph=ICPPoseGraph(voxel_size=max(.1,self.voxel_size),max_keyframes=self.budgets['max_keyframes']);clouds=[];coarse_reports=[];prepared=[];preparation=[];self.poses=[]
-        carried=None;previous_end=None;previous_pose=None
+        carried=None;previous_end=None;previous_pose=None;capture_gaps=[];weak_scans=[];weak_vertical=[]
         for raw in frames:
             if len(self.poses)>=self.budgets['max_frames']:raise ValueError('Commissioning frame/pose metadata budget exceeded')
             already=raw.diagnostics.get('coordinate_reference')=='lidar_sweep_end'
+            # A capture segment that starts late (stopped stream, lost link) has no IMU for the hole: nothing is carried
+            # across it, and the scan itself has to say where the cart is now.
+            resumed=bool(raw.diagnostics.get('segment_start')) and previous_end is not None and raw.timestamp-previous_end>MAX_HOLE_SECONDS
+            if resumed:carried=None;capture_gaps.append({'scan':len(self.poses),'frame_id':int(raw.frame_id),'seconds':float(raw.timestamp-previous_end)})
             station=self.commissioning_mode=='stations' or (self.commissioning_mode=='auto' and stationary_capture_declared(raw))
             mode='prepared' if already else ('independent_station' if station else 'causal_mobile')
             if already:
@@ -168,7 +223,7 @@ class StaticTwinBuilder:
                     velocity=self.initial_velocity if previous_pose is None else np.zeros(3)
                     carried=ContinuousTimeIMUDeskewer(initial_pose=raw.sensor_pose_world if previous_pose is None else previous_pose,
                         initial_velocity=velocity,imu_to_lidar=raw.imu_to_lidar,accel_bias=self.accel_bias)
-                    if previous_end is not None:carried.last_timestamp=previous_end
+                    if previous_end is not None and not resumed:carried.last_timestamp=previous_end
                 elif not np.allclose(carried.imu_to_lidar,raw.imu_to_lidar,atol=1e-10):
                     raise ValueError('IMU extrinsics changed inside causal commissioning sequence')
                 f=carried.deskew_frame(raw)
@@ -184,7 +239,7 @@ class StaticTwinBuilder:
                 coarse_report={'station':len(self.poses),'prior_declared':known_prior,'method':'causal_imu_prediction' if mode=='causal_mobile' else 'pose_prior'}
                 try:
                     coarse,fitness=global_registration(cloud,graph.clouds[-1]);coarse_report['fpfh_ransac_fitness']=fitness
-                    if not known_prior and mode!='causal_mobile':
+                    if resumed or not known_prior and mode!='causal_mobile':
                         last=graph.keyframe_reference(-1)
                         coarse_refined,coarse_diag=point_to_plane_icp(cloud,None,coarse,voxel=graph.voxel_size,reference=last)
                         prior_refined,prior_diag=point_to_plane_icp(cloud,None,prior_relative,voxel=graph.voxel_size,reference=last)
@@ -197,12 +252,18 @@ class StaticTwinBuilder:
                     relative,fitness=global_registration(cloud,graph.clouds[-1])
                     graph.add_scan(cloud,graph.poses[-1]@relative)
             else:graph.add_scan(cloud,f.sensor_pose_world)
+            if self.poses and graph.last_diagnostics.get('weakest_direction',1.)<WEAK_DIRECTION:
+                weak_scans.append(len(self.poses))
+                if abs(graph.last_diagnostics['weakest_axis'][2])>.7:weak_vertical.append(len(self.poses))
             localized=graph.poses[-1].copy();end=raw.timestamp+raw.sweep_duration
             if mode=='causal_mobile':
-                if previous_end is not None:
+                if previous_end is not None and not resumed:
                     cadence=end-previous_end
                     if cadence<=0:raise ValueError('Causal mobile commissioning must have increasing sweep-end timestamps; use declared independent stations for reset captures')
-                    velocity=(localized[:3,3]-previous_pose[:3,3])/cadence
+                    velocity=(localized[:3,3]-self.poses[-1][:3,3])/cadence  # the last pose as it stands after any graph correction
+                    if np.linalg.norm(velocity)>MAX_SPEED:
+                        raise ValueError(f'The position ran away at scan {len(self.poses)+1}: {np.linalg.norm(velocity):.1f} m/s, faster than a pushed cart (limit {MAX_SPEED:g} m/s). '
+                            'The walls there probably look the same all along, or scans are missing. Put boxes along the way and record again')
                 else:velocity=carried.velocity
                 carried.correct_state(localized,velocity)
             localized_frame=replace(f,sensor_pose_world=localized)
@@ -235,6 +296,7 @@ class StaticTwinBuilder:
             self.point_store=DiskPointCloud(self.storage_path/'surface_tiles',self.voxel_size,**options)
             for frame,pose in zip(self.prepared_frames,self.poses):self.point_store.add(transform_points(pose,frame.lidar_points[:,:3]))
             self.point_store.flush();cloud=as_cloud(self.point_store.sample(self.budgets['reconstruction_points'],self.seed),0)
+        if capture_gaps:self._check_gap_joins(capture_gaps)
         self.floor_transform,floor_report=fit_floor_transform(np.asarray(cloud.points),voxel_size=self.voxel_size,
             sensor_positions=np.array([pose[:3,3] for pose in self.poses]),declared_lidar_height=self.declared_lidar_height,gravity_up=self.gravity_up)
         cloud.transform(self.floor_transform)
@@ -295,7 +357,7 @@ class StaticTwinBuilder:
                      'watertight_visual_method':'uncropped_screened_poisson','watertight_visual_scale':closure_scale,
                      'watertight_visual_closure_inferred':True,'watertight_visual_is_collision_authority':False,
                      'coarse_registration':coarse_reports,
-                     'commissioning':{'requested_mode':self.commissioning_mode,'frames':preparation,
+                     'commissioning':{'requested_mode':self.commissioning_mode,'frames':preparation,'capture_gaps':capture_gaps,'weak_direction_scans':weak_scans,'weak_direction_vertical':weak_vertical,
                          'mode_counts':{mode:modes.count(mode) for mode in sorted(set(modes))},
                          'initial_velocity_world_mps':(np.zeros(3).tolist() if self.initial_velocity is None else self.initial_velocity.tolist()) if 'causal_mobile' in modes else None,
                          'initial_velocity_source':velocity_source,
@@ -308,7 +370,23 @@ class StaticTwinBuilder:
                          'surface_tiles':self.point_store.cells.statistics() if self.point_store is not None else None,
                          'tsdf_tiles':tiled_report},
                      'graph':{k:v for k,v in graph.last_diagnostics.items() if np.isscalar(v)}}
+        if weak_scans:print(weak_direction_line(self.report),flush=True)
+        if capture_gaps:self.report['commissioning']['gap_join_warning']=any(g['join']['verdict']!='clear' for g in capture_gaps)
         return self
+    def _check_gap_joins(self,gaps):
+        """Say for each capture gap how far its join can be believed (gap_join). Reads the built frames and poses;
+        changes neither. The map each scan is compared with holds only what was placed before its gap."""
+        up=(0,0,1) if self.gravity_up is None else self.gravity_up
+        waiting={gap['scan']:gap for gap in gaps};cells=[]
+        for index,(frame,pose) in enumerate(zip(self.prepared_frames,self.poses)):
+            if index in waiting:
+                gap=waiting.pop(index)
+                try:gap['join']=gap_join(frame.lidar_points,np.concatenate(cells),pose,self.poses[index-1],gap['seconds']+frame.sweep_duration,up)
+                except (ValueError,MemoryError) as error:gap['join']={'verdict':'not_checked','reason':f'{type(error).__name__}: {error}','check_s':0.}
+                print(gap_join_lines({'commissioning':{'capture_gaps':[gap]}})[0],flush=True)
+                if not waiting:return
+            cells.append(_voxel_first(transform_points(pose,frame.lidar_points[:,:3]),.05))
+            if len(cells)>=32:cells=[_voxel_first(np.concatenate(cells),.05)]
     def iter_measured_points(self,bounds=None):
         if self.point_store is not None:yield from self.point_store.iter_points(bounds)
         else:

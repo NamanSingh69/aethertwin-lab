@@ -1,10 +1,10 @@
 """One feature preparation path shared by training and deployment."""
 from dataclasses import dataclass,replace
-import warnings
+import time,warnings
 import numpy as np
 import torch
 from torch.nn import functional as F
-from core.contracts import VoxelGridState,MaterialCorrespondences
+from core.contracts import CameraCalibration,MaterialCorrespondences,MultiModalSensorFrame,VoxelGridState
 from core.se3_math import inverse,transform_points
 from .eigen_descriptors import eigen_descriptors
 from .hybrid_3d_network import MultiTaskVoxelSceneFlowNet
@@ -153,8 +153,14 @@ def _project_torch(xyz,calibration):
     return torch.stack([xd*float(K[0,0])+float(K[0,2]),yd*float(K[1,1])+float(K[1,2])],1),z
 
 
+def _check_camera_size(height,width):
+    if (height is None)!=(width is None):raise ValueError('Camera feature height/width must be supplied together')
+    if height is not None and any(isinstance(a,bool) or not isinstance(a,(int,np.integer)) or a<2 for a in (height,width)):
+        raise ValueError('Camera feature dimensions must be integers at least two')
+
+
 def _prepare_frame_gpu(model,frame,world_points,background_distance,persistence,voxel_size,max_voxels,device,occupancy,
-                       previous_coords,camera_feature_height,camera_feature_width):
+                       previous_coords,camera_feature_height,camera_feature_width,camera_logits=True):
     """prepare_frame with the per-point work on a CUDA device (perception.gpu_prepare, C43). APPROXIMATE: voxel keys,
     their sorted order, the kept points and the point-to-voxel map are exact (integer keys, sorted unique), but the voxel
     sums use float64 index_add_ (atomic: another summation order than bincount's input order) and the two pose transforms
@@ -214,13 +220,11 @@ def _prepare_frame_gpu(model,frame,world_points,background_distance,persistence,
     centers_t=tensor(vox.voxel_centers);offset=p[:,:3]-centers_t[mi];square=offset*offset
     pf=torch.cat([_div(p[:,:3],6.),p[:,3:4],(p[:,4]/p[:,5].clamp_min(1))[:,None],prgb,offset,torch.sqrt(square[:,0]+square[:,1]+square[:,2])[:,None]],1).float()
     cf=torch.zeros((v,16),dtype=torch.float32,device=device);cam_logits=None
-    if image is not None:
+    if image is not None:_check_camera_size(camera_feature_height,camera_feature_width)
+    if image is not None and (camera_logits or bool(paint_valid[ids_t].any())):
         color=_div(image.float(),255.);scaled=_div(depth[:,:,None],6.).clamp(0,1);dtype=torch.promote_types(color.dtype,scaled.dtype)
         camera_input=torch.cat([color.to(dtype),scaled.to(dtype)],-1).float().permute(2,0,1)[None]
-        if (camera_feature_height is None)!=(camera_feature_width is None):raise ValueError('Camera feature height/width must be supplied together')
         if camera_feature_height is not None:
-            if any(isinstance(a,bool) or not isinstance(a,(int,np.integer)) or a<2 for a in (camera_feature_height,camera_feature_width)):
-                raise ValueError('Camera feature dimensions must be integers at least two')
             camera_input=F.interpolate(camera_input,size=(camera_feature_height,camera_feature_width),mode='bilinear',align_corners=True)
         maps,cam_logits=model.camera(camera_input)
         h,w=frame.depth.shape
@@ -237,10 +241,12 @@ def _prepare_frame_gpu(model,frame,world_points,background_distance,persistence,
 
 def prepare_frame(model,frame,world_points,background_distance=None,persistence=None,
                   voxel_size=.18,max_voxels=1400,device='cpu',occupancy=None,
-                  previous_coords=None,camera_feature_height=None,camera_feature_width=None,gpu_prepare=False):
+                  previous_coords=None,camera_feature_height=None,camera_feature_width=None,gpu_prepare=False,camera_logits=True):
+    # camera_logits=False (deployment): the camera network runs only when a kept return is painted. Otherwise its features
+    # are multiplied by zero, and only training reads the logits.
     if gpu_prepare and len(world_points) and gpu_prepare_device(device) is not None:
         prepared=_prepare_frame_gpu(model,frame,world_points,background_distance,persistence,voxel_size,max_voxels,device,occupancy,
-                                    previous_coords,camera_feature_height,camera_feature_width)
+                                    previous_coords,camera_feature_height,camera_feature_width,camera_logits)
         if prepared is not None:return prepared
     rgb,uv,paint_valid=project_camera(frame,world_points)
     vox,ids=voxel_features(world_points,rgb,voxel_size,max_voxels)
@@ -262,13 +268,12 @@ def prepare_frame(model,frame,world_points,background_distance=None,persistence=
     offset=points[:,:3]-vox.voxel_centers[mapping] if len(points) else np.empty((0,3))
     pf=np.column_stack([points[:,:3]/6,points[:,3],points[:,4]/np.maximum(points[:,5],1),rgb[ids],offset, np.linalg.norm(offset,axis=1)]).astype(np.float32)
     cf=tensor(np.zeros((v,16),np.float32));cam_logits=None
-    if frame.rgb is not None and frame.depth is not None and v:
+    camera=frame.rgb is not None and frame.depth is not None and v>0
+    if camera:_check_camera_size(camera_feature_height,camera_feature_width)
+    if camera and (camera_logits or paint_valid[ids].any()):
         image=np.concatenate([frame.rgb.astype(np.float32)/255,np.clip(frame.depth[:,:,None]/6,0,1)],-1)
         camera_input=tensor(image).permute(2,0,1)[None]
-        if (camera_feature_height is None)!=(camera_feature_width is None):raise ValueError('Camera feature height/width must be supplied together')
         if camera_feature_height is not None:
-            if any(isinstance(a,bool) or not isinstance(a,(int,np.integer)) or a<2 for a in (camera_feature_height,camera_feature_width)):
-                raise ValueError('Camera feature dimensions must be integers at least two')
             camera_input=F.interpolate(camera_input,size=(camera_feature_height,camera_feature_width),mode='bilinear',align_corners=True)
         maps,cam_logits=model.camera(camera_input)
         h,w=frame.depth.shape
@@ -344,6 +349,16 @@ class InferenceEngine:
             self._compiled=None;self.compile_status=f'disabled: parity error {error:.3g}';return eager
         self._verified.add(signature);self.compile_status='active';return compiled
     def reset(self):self.previous=None;self.last_timestamp=None;self.persistence.clear();self.temporal_valid=False
+    def warm_up(self,height=400,width=640):
+        """Two made-up frames, then forgotten: the first GPU frame of a process pays for library start-up (0.9 s measured), and
+        this moves that before the run. The second frame takes the temporal path. Returns the seconds it took."""
+        began=time.perf_counter();rng=np.random.default_rng(0);points=np.zeros((5000,7),np.float32)
+        points[:,:3]=rng.uniform(-3,3,(5000,3));points[:,4:6]=1.
+        calibration=CameraCalibration(np.array([[300.,0.,width/2],[0.,300.,height/2],[0.,0.,1.]]),np.eye(4),calibration_id='warm-up')
+        rgb=np.full((height,width,3),128,np.uint8);depth=np.full((height,width),2.,np.float32)  # some points lie at 2 m: they are painted
+        for k in (1,2):
+            self.infer(MultiModalSensorFrame(k,.1*k,points,rgb=rgb,depth=depth,calibration=calibration),points,already_fused=True)
+        self.reset();return time.perf_counter()-began
     @torch.inference_mode()
     def infer(self,frame,world_points,background_distance=None,occupancy=None,dense_rgbd=None,already_fused=False):
         if not already_fused:world_points,_=fused_observations(frame,world_points,stride=self.rgbd_stride,dense_rgbd=dense_rgbd)
@@ -360,7 +375,7 @@ class InferenceEngine:
             return np.array(result)
         prepared=prepare_frame(self.model,frame,world_points,background_distance,persistence=age,
             voxel_size=self.voxel_size,max_voxels=self.max_voxels,device=self.device,occupancy=occupancy,previous_coords=previous_coords,
-            camera_feature_height=self.camera_feature_height,camera_feature_width=self.camera_feature_width,gpu_prepare=self.gpu_prepare)
+            camera_feature_height=self.camera_feature_height,camera_feature_width=self.camera_feature_width,gpu_prepare=self.gpu_prepare,camera_logits=False)
         if frame.frame_id%50==0:self.persistence={k:v for k,v in self.persistence.items() if frame.timestamp-v[1]<30}
         kwargs=dict(prepared.inputs)
         if self.temporal_valid:

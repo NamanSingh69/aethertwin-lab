@@ -147,12 +147,31 @@ export function sensorWarnings(
         `Pi capture link started ${changes} new segment(s) without reconnecting (IMU break, clock or overflow); no data spans a segment boundary.`,
       );
   }
-  if (scene?.validity?.localization === false)
+  const parked = d.parked_localization;
+  if (scene?.validity?.localization === false) {
+    const reason =
+      parked?.accepted === false ? parked.reason : d.parked_recheck?.reason;
     warnings.push(
-      "Localization invalid; motion and navigation must remain held.",
+      typeof reason === "string" && reason
+        ? `Localization invalid (${reason}); motion and navigation must remain held. Events says what to do.`
+        : "Localization invalid; motion and navigation must remain held.",
     );
+  }
   else if (d.navigation_observations_valid === false)
     warnings.push("Navigation observations invalid; motion remains held.");
+  if (scene?.validity?.localization !== false && parked?.accepted === true) {
+    const check = parked.cross_check;
+    const doubt =
+      typeof check?.far_tie_m === "number"
+        ? `a place ${check.far_tie_m.toFixed(1)} m away fits as well`
+        : check?.done === false
+          ? "not compared with the rest of the map"
+          : null;
+    if (doubt)
+      warnings.push(
+        `Parked start accepted, but ${doubt}: check that the cart stands on the start mark.`,
+      );
+  }
   if (
     freshness &&
     scene &&

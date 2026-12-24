@@ -25,9 +25,7 @@ def old_setup(coords,tile_size):
 
 def test_grouping_setup_is_cheaper_than_the_lexsort_it_replaces(tmp_path):
     store=DiskTileStore(tmp_path/'t',tile_size=16);coords=np.random.default_rng(1).integers(-60,60,(150000,3))  # a room: few tiles
-    def best(f):
-        times=[]
-        for _ in range(7):t=time.perf_counter();f();times.append(time.perf_counter()-t)
-        return min(times)
-    new=best(lambda:store._groups(coords));old=best(lambda:old_setup(coords,16))
+    def once(f):t=time.perf_counter();f();return time.perf_counter()-t
+    # Taken in turn, so that a busy moment of the machine meets both and not only one of them.
+    new,old=np.min([(once(lambda:store._groups(coords)),once(lambda:old_setup(coords,16))) for _ in range(7)],axis=0)
     assert new<.7*old,(new,old)

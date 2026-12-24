@@ -130,9 +130,11 @@ class ReplaySource:
         if manifest_path.stat().st_size>32*1024**2:raise ValueError('Recording manifest exceeds 32MiB limit')
         self.manifest=validate_manifest(json.loads(manifest_path.read_text(encoding='utf-8')))
         status=self.path/'recording_status.json'
-        if not allow_incomplete and ((self.path/'.recording.lock').exists()
-            or status.is_file() and not json.loads(status.read_text(encoding='utf-8')).get('complete',False)):
-            raise ValueError('Recording is active, interrupted or incomplete; use explicit recovery handling')
+        if not allow_incomplete and (self.path/'.recording.lock').exists():
+            raise ValueError('Recording is still active, or its program crashed. If nothing writes to it any more, delete .recording.lock in its folder: '
+                f'the {self.manifest["frame_count"]} frames saved before the crash then replay')
+        if not allow_incomplete and status.is_file() and not json.loads(status.read_text(encoding='utf-8')).get('complete',False):
+            raise ValueError('Recording is incomplete: recording_status.json says what was lost. tools/recording_qa.py can still inspect it')
     def __len__(self):return self.manifest['frame_count']
     def __iter__(self):
         count=0

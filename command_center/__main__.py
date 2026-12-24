@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import yaml
 
+DEV_ORIGINS=('http://127.0.0.1:5173','http://localhost:5173')
+
 
 def main(argv=None):
     from core.resources import resource_root
@@ -23,6 +25,7 @@ def main(argv=None):
     parser.add_argument('--duration',type=float,help='Bound processing by wall-clock seconds; keep the viewer available')
     parser.add_argument('--ssl-certfile',type=Path);parser.add_argument('--ssl-keyfile',type=Path)
     parser.add_argument('--allowed-origin',action='append',default=[],help='Explicit trusted HTTPS gateway origin; may repeat')
+    parser.add_argument('--dev-origins',action='store_true',help='Also trust the Vite dev server (port 5173, `npm run dev` in web/); off by default')
     parser.add_argument('--access-log',action='store_true',help='Log each HTTP request (off by default)')
     parser.add_argument('--open-browser',action='store_true',help='Open the local command center after the server is ready')
     parser.add_argument('--appearance',type=Path,help='Visual-only photo capture directory (appearance.json + model); see docs/LAB_APPEARANCE.md')
@@ -68,7 +71,7 @@ def main(argv=None):
             twins={'active':runtime.twin_path},correspondence_files=correspondence_files)
         app=create_app(runtime,host=args.host,asset_root=runtime.asset_root,frontend_root=root/'web/dist',
                        hub=SceneHub(cfg['mapping']['voxel_size']),
-                       allowed_origins=tuple(args.allowed_origin)+('http://127.0.0.1:5173','http://localhost:5173'),commissioning=commissioning,
+                       allowed_origins=tuple(args.allowed_origin)+(DEV_ORIGINS if args.dev_origins else ()),commissioning=commissioning,
                        appearance_root=args.appearance)
     except BaseException:runtime.close();raise
     import uvicorn

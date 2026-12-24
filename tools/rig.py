@@ -17,6 +17,11 @@ Usage (from the repository root; `python` is the repo venv, `.venv\\Scripts\\pyt
 Global options: --pi user@host (overrides .local/rig.json), --config (default config/profiles/hotspot.yaml, the
 same relative path on both ends), --key (default ~/.ssh/aethertwin_ed25519, used with IdentitiesOnly and BatchMode).
 
+Host keys: StrictHostKeyChecking=accept-new. The first contact with an address records its key in ~/.ssh/known_hosts
+without asking (`find` does this for each hotspot client it probes); a later, different key for that address is refused.
+If the Pi was re-imaged or the address now belongs to it instead of another device, check that, then remove the old
+entry with `ssh-keygen -R <address>`.
+
 Two ways the node runs on the Pi, detected on every node command (`systemctl is-enabled aethertwin-capture`):
   * service mode (unit enabled, rendered by `pi_bootstrap.sh service`): start/stop/restart go through
     `sudo -n systemctl ... aethertwin-capture` (start and restart with --no-block, then up to ~60 s of polling
@@ -39,7 +44,7 @@ Conventions it enforces:
 Recordings go to ~/aethertwin_rec/NAME unless --rec-root (or "rec_root" in .local/rig.json) says otherwise.
 """
 from __future__ import annotations
-import argparse,ipaddress,json,os,re,shutil,subprocess,sys,time
+import argparse,ipaddress,json,os,re,shlex,shutil,subprocess,sys,time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime,timezone
@@ -54,6 +59,7 @@ LOG='~/aethertwin/evidence/capture_node_bringup.log'
 # Brackets: the regex matches the node's command line but never the shell carrying the pattern.
 NODE_PATTERN='[c]apture-env/bin/python -m ingestion'
 STOP_COMMAND=f'pkill -f "{NODE_PATTERN}"'
+HOST_KEY_POLICY='accept-new'  # first contact records the key, a changed key is refused (see the docstring)
 SERVICE='aethertwin-capture';SERVICE_DEFAULTS='/etc/default/aethertwin-capture'
 JOURNAL=f"journalctl -u {SERVICE} -o cat --no-pager";NOT_UDP="grep -v '\\[UDPHandler\\]'"
 SAFE_DEFAULT_LINE=re.compile(r'^[A-Za-z0-9_=./:#, +@-]*$')  # what may go into the defaults file through printf '...'
@@ -208,6 +214,7 @@ def summarize_capture(report):
     return [f"{report.get('label')}; {'bring-up (uncalibrated)' if report.get('bringup_uncalibrated') else 'calibrated'}, motion {report.get('motion')}",
             f"frames {report.get('frames')} in {report.get('elapsed_s') or 0:.1f} s ({report.get('frames_hz') or 0:.2f} Hz), sensor span {report.get('sensor_time_span_s')}",
             f"segments {t.get('segment')}, camera missing {t.get('camera_missing')}, cloud missing {t.get('cloud_missing')}, IMU breaks {t.get('imu_sequence_breaks')}",
+            *(f"gap: no {g['stream']} data for {g['seconds']:.1f} s" for g in report.get('stream_gaps') or []),
             f"link {sum(rates)/len(rates):.2f} MB/s mean" if rates else 'link: no bandwidth samples',
             f"recorder complete: {rec.get('complete')}; error: {report.get('error')}"]
 
@@ -250,7 +257,7 @@ class Rig:
     @property
     def rec_root(self):return Path(self._rec_root or self.load_state().get('rec_root') or REC_ROOT)
     def ssh_options(self,timeout=6):
-        return ['-i',str(self.key),'-o','IdentitiesOnly=yes','-o','BatchMode=yes','-o','StrictHostKeyChecking=accept-new','-o',f'ConnectTimeout={timeout}']
+        return ['-i',str(self.key),'-o','IdentitiesOnly=yes','-o','BatchMode=yes','-o',f'StrictHostKeyChecking={HOST_KEY_POLICY}','-o',f'ConnectTimeout={timeout}']
     def ssh_command(self,remote,pi=None,connect=6):return [ssh_binary('ssh'),*self.ssh_options(connect),pi or self.pi,remote]
     def ssh(self,remote,*,timeout=60,label=None,stream=False,pi=None,connect=6,quiet=False):
         if not quiet:self.out(f"$ ssh {pi or self.pi} {label or repr(remote)}")
@@ -301,7 +308,7 @@ class Rig:
             elif k:values[k]=v.strip()
         return NodeState(values.get('enabled')=='enabled',values.get('active',''),values.get('pid',''),tuple(procs))
     def start_command(self,live=False):
-        return f"setsid ~/aethertwin/start_node.sh --config {self.config}{'' if live else ' --bringup'} --status-interval 5 >/dev/null 2>&1 < /dev/null &"
+        return f"setsid ~/aethertwin/start_node.sh --config {shlex.quote(self.config)}{'' if live else ' --bringup'} --status-interval 5 >/dev/null 2>&1 < /dev/null &"
     def calibration_problem(self):
         rel=calibration_path(self.root,self.config);path=self.root/rel
         advice='Stay in bring-up mode (drop --live) until a calibration is measured and copied to both ends'
@@ -309,7 +316,7 @@ class Rig:
         try:measured=json.loads(path.read_text(encoding='utf-8')).get('measured') is True
         except (OSError,ValueError) as exc:return f'Refusing --live: {rel} is unreadable ({exc}). {advice}.'
         if not measured:return f'Refusing --live: {rel} is not a measured calibration ("measured" is not true). {advice}.'
-        if self.ssh(f'test -f {SRC}/{rel}',timeout=20).code!=0:return f'Refusing --live: {rel} is missing on the Pi; copy it with deployment/lab/lab_sync.sh push-secret {rel}.'
+        if self.ssh(f'test -f {SRC}/{shlex.quote(rel)}',timeout=20).code!=0:return f'Refusing --live: {rel} is missing on the Pi; copy it with deployment/lab/lab_sync.sh push-secret {rel}.'
         return None
     def node_start(self,live=False,wait=30.,restart=False):
         state=self.node_state()
@@ -350,7 +357,7 @@ class Rig:
         since=(r.out.split() or ['0'])[0]
         # A start job queued behind time-sync.target leaves the unit inactive with a Job id: that is waiting, not failure.
         probe=(f"echo $(timeout 5 systemctl is-active {SERVICE})/$(timeout 5 systemctl show -p Job --value {SERVICE}); "
-               f"{JOURNAL} --since @{since} | {NOT_UDP} | tail -n 20")
+               f"{JOURNAL} --since @{shlex.quote(since)} | {NOT_UDP} | tail -n 20")
         polls=max(1,int(wait/2));text='no output yet';active='?'
         for i in range(polls):
             self.sleep(2.);r=self.ssh(probe,timeout=20,quiet=True);lines=r.out.strip().splitlines()
@@ -396,7 +403,7 @@ class Rig:
                 f"echo node=$(pgrep -af '{NODE_PATTERN}' | head -1); "
                 'echo throttled=$(vcgencmd get_throttled 2>&1); echo temp=$(vcgencmd measure_temp 2>&1); echo ext5v=$(vcgencmd pmic_read_adc EXT5V_V 2>&1); '
                 'echo carrier=$(cat /sys/class/net/eth0/carrier 2>/dev/null); echo eth_speed=$(cat /sys/class/net/eth0/speed 2>/dev/null); '
-                f'echo lidar_ping=$(ping -c 1 -W 1 {lidar_ip(self.root,self.config)} >/dev/null 2>&1 && echo ok || echo no); '
+                f'echo lidar_ping=$(ping -c 1 -W 1 {shlex.quote(lidar_ip(self.root,self.config))} >/dev/null 2>&1 && echo ok || echo no); '
                 'for d in /sys/bus/usb/devices/*; do [ "$(cat $d/idVendor 2>/dev/null)" = 2bc5 ] && echo "camera=$(cat $d/product 2>/dev/null)|$(cat $d/speed 2>/dev/null)"; done; '
                 f'echo svc_enabled=$(timeout 5 systemctl is-enabled {SERVICE} 2>/dev/null); echo svc_active=$(timeout 5 systemctl is-active {SERVICE} 2>/dev/null); '
                 f'echo svc_pid=$(timeout 5 systemctl show -p MainPID --value {SERVICE} 2>/dev/null); '
@@ -494,7 +501,7 @@ class Rig:
     def device_check(self,seconds,only):
         name=f"device_check_{only or 'all'}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
         skip={'l2':' --skip gemini','gemini':' --skip l2'}.get(only,'')
-        remote=f'cd {SRC} && {PY} tools/pi_device_check.py --config {self.config} --seconds {seconds:g}{skip} --output ~/{EVIDENCE_REMOTE}/{name}'
+        remote=f'cd {SRC} && {PY} tools/pi_device_check.py --config {shlex.quote(self.config)} --seconds {seconds:g}{skip} --output ~/{EVIDENCE_REMOTE}/{name}'
         r=self.ssh(remote,timeout=2*seconds+240)
         if r.code not in (0,1):return self.fail(f"Device check did not finish (exit {r.code}): {(r.err.strip().splitlines() or [''])[-1]}")
         self.evidence_dir.mkdir(parents=True,exist_ok=True);local=self.evidence_dir/name

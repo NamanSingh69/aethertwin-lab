@@ -1,0 +1,10 @@
+{
+  "note": "SYNTHETIC example for the change view, not a measurement of any room",
+  "synthetic": true,
+  "appeared": [{ "centre": [1.6, 2.4, 0.35], "size": [0.6, 0.5, 0.7], "cells": 84 }],
+  "disappeared": [{ "centre": [-2.2, 1.1, 0.45], "size": [0.5, 0.5, 0.9], "cells": 96 }],
+  "moved": [
+    { "from": [-1.0, 3.6, 0.3], "to": [1.4, 4.4, 0.3], "size": [0.45, 0.45, 0.6], "distance": 2.53 }
+  ],
+  "unseen_share": 0.184
+}

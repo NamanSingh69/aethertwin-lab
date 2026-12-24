@@ -38,6 +38,8 @@ export function useSpatialRenderer(
   },
 ) {
   const renderer = useRef<SpatialRenderer | null>(null);
+  /** The same renderer as state, for panels that draw into the scene once it exists. */
+  const [instance, setInstance] = useState<SpatialRenderer | null>(null);
   const [metrics, setMetrics] = useState<RenderMetrics | null>(null);
   const [mapProgress, setMapProgress] = useState<MapProgress | null>(null);
   const [appearance, setAppearance] = useState<Appearance | null>(null);
@@ -92,6 +94,7 @@ export function useSpatialRenderer(
           { quality: settingsRef.current.quality },
         );
         renderer.current = instance;
+        setInstance(instance);
         const s = settingsRef.current;
         instance.setLayers(s.layers);
         instance.setCutaway(s.cutaway);
@@ -114,6 +117,7 @@ export function useSpatialRenderer(
       element.removeEventListener("rendercontext", context);
       renderer.current?.dispose();
       renderer.current = null;
+      setInstance(null);
     };
   }, [host, latest]);
   useEffect(() => {
@@ -139,5 +143,5 @@ export function useSpatialRenderer(
   useEffect(() => {
     renderer.current?.setQuality(settings.quality);
   }, [settings.quality]);
-  return { renderer, metrics, mapProgress, appearance };
+  return { renderer, instance, metrics, mapProgress, appearance };
 }

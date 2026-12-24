@@ -1,0 +1,6 @@
+# OPT-IN, BEHAVIOUR-CHANGING: the hotspot profile with tracking.stable_people on (one steady track per person).
+# SYNTHETIC evidence only (reports/tracking/README.md). Its purpose is to score the lab's walking recording both ways
+# (docs/LAB_DAY.md, "After the session"); that comparison decides whether the setting becomes the default.
+extends: hotspot.yaml
+tracking:
+  stable_people: true

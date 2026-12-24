@@ -3,7 +3,7 @@
     python tools/score_landmarks.py --spans reports/landmarks/spans.csv --points reports/landmarks/points.txt \
         --twin %USERPROFILE%/aethertwin_twin --output reports/landmarks/score.json --markdown reports/landmarks/score.md
 
-Procedure (docs/LAB_DAY.md, "Landmark spans"): each span is taped twice in mm between fixed features at or above the
+Procedure (docs/LAB_DAY.md, step 7): each span is taped twice in mm between fixed features at or above the
 LiDAR's height; the same two features are then picked in twin_dir/mesh.ply (for example in CloudCompare) and their
 coordinates written down. The error of a span is the twin distance minus the mean of the two tapes (positive: the twin
 is longer). Span lengths do not depend on the coordinate frame, so any frame works as long as every point of the file

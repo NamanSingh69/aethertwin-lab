@@ -10,7 +10,7 @@ last 3 s of decimated clouds are kept, so memory stays small for a 600 s recordi
 
 Every check prints PASS, WARN or FAIL with the measured value and a one-line fix hint. Exit code: 0 all pass,
 1 at least one warning, 2 at least one failure. Purposes: stationary and self_mask (the cart must not move),
-calibration (the cart stands; counts still checkerboard holds), mobile and commissioning (the cart is pushed).
+calibration (the cart stands; counts different checkerboard poses), mobile and commissioning (the cart is pushed).
 
 What the numbers are: a screening aid, not a result. The motion classes come from 1 s IMU windows (plus ICP links
 faster than 0.1 m/s); the distance is a proxy from chaining a coarse gyro-initialised point-to-plane ICP between the
@@ -134,11 +134,12 @@ class Scan:
         imu_gap=float(np.max(np.diff(edges))) if covered else float('nan')
         has_cam=f.rgb is not None and f.depth is not None;age=None if f.camera_timestamp is None else float(f.camera_timestamp-end)
         self.rows.append((int(f.frame_id),float(f.timestamp),float(f.sweep_duration),len(xyz),float(np.median(r)) if len(r) else np.nan,covered,imu_gap,
-                          has_cam,np.nan if age is None else age,np.nan if f.camera_timestamp is None else float(f.camera_timestamp)))
+                          has_cam,np.nan if age is None else age,np.nan if f.camera_timestamp is None else float(f.camera_timestamp),
+                          bool(f.diagnostics.get('segment_start'))))
         self.range_hist+=np.histogram(r,self.range_bins)[0]
         if len(r):self.ranges.append(np.percentile(r,[5,50,95]))
         if has_cam and i%self.image_stride==0:self.images.append(self.image_stats(f.rgb,f.depth))
-        if self.args.purpose=='calibration' and f.rgb is not None and i%self.board_stride==0:self.calibration_frame(f)
+        if self.args.purpose=='calibration' and self.args.target=='checkerboard' and f.rgb is not None and i%self.board_stride==0:self.calibration_frame(f)
         pts=decimate(far(f.lidar_points),OVERLAP_VOXEL/2)
         if f.timestamp-self.t0<=EDGE_S:self.start.append(pts)
         self.end.append((f.timestamp,pts))
@@ -174,10 +175,20 @@ def detect_holds(board,args):
     return [h for h in holds if h['t1']-h['t0']>=args.min_hold_s]
 
 
+def distinct_poses(holds):
+    """How many different board poses the holds show, by the rule tools/calibrate_rig.py counts them with."""
+    from tools import extract_calibration_targets as targets
+    same=targets.add_target_arguments(argparse.ArgumentParser(),checkerboard=False).parse_args([]);entries=[]
+    for index,hold in enumerate(holds):
+        rvec=np.median([p[0] for p in hold['poses']],axis=0);tvec=np.median([p[1] for p in hold['poses']],axis=0)
+        entries.append({'hold':index,'frames':len(hold['poses']),'accepted':True,'board_R':targets.rotation(rvec),'board_t_m':tvec})
+    targets.count_each_pose_once(entries,same);return sum(e['accepted'] for e in entries)
+
+
 def exact_holds(recording,args):
     from tools import extract_calibration_targets as targets
     a=targets.add_target_arguments(argparse.ArgumentParser()).parse_args(['--cols',str(args.cols),'--rows',str(args.rows),'--square',str(args.square),'--board-size','1','1'])
-    return len(targets.detect_holds(recording,a)[0])
+    holds=targets.detect_holds(recording,a)[0];return len(holds),distinct_poses(holds)
 
 
 def load_json(path):
@@ -203,7 +214,7 @@ def analyse(recording,args):
     read_s=time.perf_counter()-started
     if len(scan.rows)<10:
         add('frames','FAIL',len(scan.rows),'almost nothing recorded: check rig.py status and the node log, then re-record');return finish(recording,args,checks,{},started)
-    fid,ts,dur,npts,medr,covered,imugap,hascam,age,camts=(np.array(c) for c in zip(*scan.rows));n=len(fid);ends=ts+dur
+    fid,ts,dur,npts,medr,covered,imugap,hascam,age,camts,segment=(np.array(c) for c in zip(*scan.rows));n=len(fid);ends=ts+dur
     period=float(np.median(dur));span=float(ends[-1]-ts[0])
     requested=float((report or {}).get('duration_requested_s') or args.duration or span)
     summary={'frames':n,'sensor_span_s':span,'requested_s':requested,'median_sweep_s':period}
@@ -223,7 +234,8 @@ def analyse(recording,args):
         elif bad:add('transport losses','WARN',bad,'losses or reconnects on the link: keep the laptop near the cart; re-record if a later step needs every sweep')
         else:add('transport losses','PASS',{'segments':counters['segments'],'clouds':tr.get('clouds'),'camera_frames':tr.get('camera_frames'),'imu_samples':tr.get('imu_samples')})
         if args.purpose=='commissioning' and report.get('bringup_uncalibrated'):
-            add('calibrated node','FAIL','bring-up (uncalibrated)','commissioning needs the calibrated node: rig.py node restart --live, then record with --live')
+            if args.lidar_only:add('calibrated node','WARN','bring-up (uncalibrated)','LiDAR-only commissioning, as asked: label the twin and every result from it LiDAR-only')
+            else:add('calibrated node','FAIL','bring-up (uncalibrated)','commissioning needs the calibrated node: rig.py node restart --live, then record with --live (LiDAR-only fallback: --lidar-only)')
         summary['transport_label']=report.get('label')
     # ---- frame count, rate, ids and sweep timing
     coverage=n*period/requested if requested>0 else 1.;rate=(n-1)/max(ts[-1]-ts[0],1e-9)
@@ -234,10 +246,12 @@ def analyse(recording,args):
     steps=np.diff(fid);missing=int(np.sum(np.clip(steps-1,0,None)));backwards=int(np.sum(steps<=0))
     add('sweep ids','FAIL' if backwards or missing>.05*n else 'WARN' if missing else 'PASS',{'missing_ids':missing,'non_increasing':backwards},
         'sweeps lost (id gaps) or out of order: weak link or node restart; check rig.py node log')
-    gaps=(ts[1:]-ends[:-1])*1000;overlaps=int(np.sum(gaps<-2));holes=int(np.sum(gaps>50));hole_s=float(np.sum(gaps[gaps>50])/1000)
+    gaps=(ts[1:]-ends[:-1])*1000;overlaps=int(np.sum(gaps<-2));marked=segment[1:].astype(bool)&(gaps>50)
+    holes=int(np.sum(gaps>50));hole_s=float(np.sum(gaps[(gaps>50)&~marked])/1000)  # a marked gap is known and starts a segment
     add('sweep start gaps','FAIL' if hole_s>.02*span else 'WARN' if overlaps or holes else 'PASS',
-        {'min_ms':gaps.min(),'median_ms':np.median(gaps),'p99_ms':pct(gaps,99),'max_ms':gaps.max(),'overlaps_gt_2ms':overlaps,'holes_gt_50ms':holes,'hole_s':hole_s},
-        'sweep timing broken (overlaps mean a clock jump, holes mean lost sweeps): check transport clock_jumps and segments; re-record')
+        {'min_ms':gaps.min(),'median_ms':np.median(gaps),'p99_ms':pct(gaps,99),'max_ms':gaps.max(),'overlaps_gt_2ms':overlaps,'holes_gt_50ms':holes,'hole_s':hole_s,'marked_gaps_s':[float(g)/1000 for g in gaps[marked]]},
+        'sweep timing broken (overlaps mean a clock jump, holes mean lost sweeps): check transport clock_jumps and segments; re-record. '
+        'marked_gaps_s: a stream stopped and capture went on; fine if the cart stood still meanwhile')
     # ---- LiDAR points and ranges
     small=int(np.sum(npts<.5*np.median(npts)));R=np.array(scan.ranges) if scan.ranges else np.zeros((0,3))
     hist=scan.range_hist/max(1,scan.range_hist.sum());near=float(hist[:2].sum())
@@ -295,6 +309,7 @@ def analyse(recording,args):
     offset,turn,_=start_end_offset(scan,0. if still_purpose else yaw or 0.) if score is not None and (still_purpose or score>=.5) else (None,None,None)
     motion.update(path_proxy_m=path,chained_net_displacement_proxy_m=net,icp_weak_links=weak,start_end_overlap=score,start_end_best_yaw_deg=yaw,
                   start_end_overlap_yaw0=zero,start_end_icp_offset_m=offset,start_end_icp_rotation_deg=turn)
+    agrees=end_agrees_with_path(offset,net,path);motion['start_end_agrees_with_path']=agrees
     summary['motion']=rnd(motion)
     if still_purpose:
         # Displacement decides (direct start/end ICP; the voxel overlap only if ICP found no fit), and so does a turn on
@@ -311,23 +326,44 @@ def analyse(recording,args):
             'the cart barely moved: push it (walking pace or less) for the whole recording')
         add('max angular rate','WARN' if max_rate>args.max_rate_deg_s else 'PASS',{'max_deg_s':max_rate,'limit_deg_s':args.max_rate_deg_s,'p99_deg_s':float(np.degrees(np.percentile(smooth,99)))},
             'turned too fast for deskew: turn the cart slowly (under ~60 deg/s, a quarter turn in 2 s or more)')
-        close=score is not None and score>=args.loop_overlap and (offset is None or offset<=args.loop_offset_m)
+        close=same_place(score,offset,net,path,args.loop_overlap,args.loop_offset_m)
         add('start and end look alike (loop hint)','PASS' if close or args.purpose=='mobile' else 'WARN',
-            {'overlap':score,'best_yaw_deg':yaw,'threshold':args.loop_overlap,'max_offset_m':args.loop_offset_m,'same_place_likely':close,'icp_offset_m':offset,'icp_rotation_deg':turn},
+            {'overlap':score,'best_yaw_deg':yaw,'threshold':args.loop_overlap,'max_offset_m':args.loop_offset_m,'same_place_likely':close,'icp_offset_m':offset,'icp_rotation_deg':turn,
+             'agrees_with_path':agrees,'chained_net_displacement_m':net},
+            'the end only looks like the start: the distance along the way says the cart is elsewhere; do not read icp_offset_m as a return' if agrees is False else
             'end does not look like the start: finish the loop where you started (same spot, any heading) and hold still 3 s at both ends')
     # ---- calibration holds
-    if args.purpose=='calibration':
+    if args.purpose=='calibration' and args.target=='holes':
+        add('board poses','WARN','not counted here (four-hole board)','run tools/calibrate_rig.py --target holes before the board is put away: it counts the poses and names why one is rejected')
+    elif args.purpose=='calibration':
         holds=detect_holds(scan.board,args);sampled=sum(1 for _,p in scan.board if p is not None)
         dist=[float(np.linalg.norm(np.median([p[1] for p in h['poses']],axis=0))) for h in holds];us=[float(np.median([p[2] for p in h['poses']])) for h in holds]
-        value={'holds_estimated':len(holds),'board_detections':sampled,'frames_sampled':len(scan.board),'distance_m_min':min(dist) if dist else None,
+        value={'holds_estimated':len(holds),'board_poses_distinct':distinct_poses(holds),'board_detections':sampled,'frames_sampled':len(scan.board),'distance_m_min':min(dist) if dist else None,
                'distance_m_max':max(dist) if dist else None,'image_u_min':min(us) if us else None,'image_u_max':max(us) if us else None,'hold_durations_s':[h['t1']-h['t0'] for h in holds]}
-        if args.exact_holds:value['holds_exact_detector']=exact_holds(recording,args)
-        count=value.get('holds_exact_detector',len(holds))
+        if args.exact_holds:value['holds_exact_detector'],value['board_poses_exact_detector']=exact_holds(recording,args)
+        count=value.get('board_poses_exact_detector',value['board_poses_distinct'])
         add('checkerboard holds','FAIL' if count<10 else 'WARN' if count<12 else 'PASS',value,
-            'too few still holds (need 12-20 of ~3 s): hold the monitor still longer, keep the whole board in the image, record again')
+            'too few different board poses (need 12-20 holds of ~3 s): move the monitor to a new place before each hold, hold still, '
+            'keep the whole board in the image, record again')
         if len(dist)>=2 and (max(dist)-min(dist)<.8 or max(us)-min(us)<.3):
             add('hold variety','WARN',{'distance_spread_m':max(dist)-min(dist),'image_u_spread':max(us)-min(us)},'holds too similar: place the board near (~1 m) and far (~2.5 m), left and right')
     summary['read_s']=read_s;return finish(recording,args,checks,summary,started)
+
+
+def end_agrees_with_path(offset,net,path):
+    """Whether the direct start/end match fits the distance chained along the way (None: cannot tell).
+
+    Similar bays and aisles look alike: on 5 Nov 2026 a 4.4 m push without return matched its start at 0.38 m."""
+    if offset is None or net is None or path is None:return None
+    return bool(abs(net-offset)<=max(.5,.15*path))
+
+
+def same_place(score,offset,net,path,overlap,max_offset):
+    """Whether start and end are likely the same spot: they look alike, the direct match is close, and the path agrees.
+    Without a direct match the chained distance alone has to be short."""
+    if score is None or score<overlap:return False
+    if offset is None:return net is None or path is None or net<=max(.5,.15*path)
+    return offset<=max_offset and end_agrees_with_path(offset,net,path) is not False
 
 
 def lidar_path(scan,t,gyro):
@@ -378,6 +414,8 @@ def main(argv=None):
     p.add_argument('--min-still-overlap',type=float,default=.7,help='Start/end overlap (yaw 0) below which a still purpose counts as moved')
     p.add_argument('--loop-offset-m',type=float,default=.75,help='Start-to-end ICP offset, m, up to which the end counts as the start')
     p.add_argument('--max-still-offset',type=float,default=.1,help='Start-to-end ICP offset, m, above which a still purpose counts as moved')
+    p.add_argument('--target',choices=('checkerboard','holes'),default='checkerboard',help='Calibration target in the recording; board poses are counted for the checkerboard only')
+    p.add_argument('--lidar-only',action='store_true',help='Commissioning on the LiDAR-only fallback: a bring-up recording warns instead of failing')
     p.add_argument('--cols',type=int,default=7);p.add_argument('--rows',type=int,default=5);p.add_argument('--square',type=float,default=.04,help='Square, metres (only scales hold stillness)')
     p.add_argument('--board-hz',type=float,default=3.,help='Checkerboard search rate');p.add_argument('--hold-mm',type=float,default=25.);p.add_argument('--hold-deg',type=float,default=2.)
     p.add_argument('--min-hold-s',type=float,default=1.);p.add_argument('--exact-holds',action='store_true',help="Also count holds with calibrate_rig's detector (slow)")

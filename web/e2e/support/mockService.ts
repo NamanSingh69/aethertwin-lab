@@ -1,5 +1,6 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import type { Bootstrap, Metadata, Track } from "../../src/lib/types";
+import { LAB_MAP_REVISION } from "../../src/tour/gate";
 import { packet, type Part } from "../../tests/fixtures";
 
 /**
@@ -16,6 +17,8 @@ export interface MockOptions {
   frameInterval?: number;
   /** Publish a measured-map manifest with this many tiles; their GLBs answer 404. */
   mapTiles?: number;
+  /** Report a replay on the lab twin, the only place the guided tour is offered. The scene stays made up. */
+  labReplay?: boolean;
 }
 export interface CommandRecord {
   action: string;
@@ -137,6 +140,12 @@ export function mockScene(frame: number): Metadata {
   };
 }
 
+/** The lab run had no usable camera, so its replay always shows that warning. */
+function labScene(frame: number) {
+  const scene = mockScene(frame);
+  return { ...scene, source_mode: "replay", diagnostics: { ...scene.diagnostics, camera_available: false } };
+}
+
 /** A small room: floor ring, two walls and a pillar, as semantic voxels. */
 function voxelParts(frame: number): Part[] {
   const keys: number[] = [],
@@ -196,9 +205,9 @@ export class MockService {
     return {
       protocol_version: 2,
       identity: mockScene(this.frame).identity!,
-      source_mode: "sim",
+      source_mode: this.options.labReplay ? "replay" : "sim",
       hardware_status: "not_tested",
-      map_revision: "mockrevision0001",
+      map_revision: this.options.labReplay ? LAB_MAP_REVISION : "mockrevision0001",
       map_manifest_url: (this.options.mapTiles
         ? "/api/v2/assets/manifest.json"
         : null) as unknown as string,
@@ -310,7 +319,7 @@ export class MockService {
           sequence,
           base_sequence: null,
           stream_id: "e2e-stream",
-          scene: mockScene(this.frame),
+          scene: this.options.labReplay ? labScene(this.frame) : mockScene(this.frame),
         });
         ws.send(Buffer.from(buffer));
       };

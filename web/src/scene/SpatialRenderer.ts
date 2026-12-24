@@ -14,7 +14,7 @@ import type {
 import { initialLayers, palette } from "../lib/types";
 import { zoneYaw } from "../lib/geometry";
 import { chooseLOD, normalizeBounds } from "./assets";
-import { floorPickPoint } from "./picking";
+import { fitDistance, floorPickPoint, type Inset } from "./picking";
 import { GrowableGeometry } from "./buffers";
 import type { CinematicEffects } from "./effects";
 import type { PhotorealLook } from "./photoreal";
@@ -41,6 +41,20 @@ export interface RenderMetrics {
   /** Presentation-only effects currently drawn: post-processing and decorative motion. */
   effects: { postprocessing: boolean; motion: boolean };
 }
+/** Marks drawn over the scene by a lazily loaded panel (guided tour, scan changes). Presentation only. */
+export interface SceneOverlay {
+  object: T.Object3D;
+  /** HTML labels, placed inside the viewport. */
+  labels: HTMLElement;
+  /** Called before every render with the camera and the view size in CSS pixels. */
+  update(camera: T.PerspectiveCamera, width: number, height: number): void;
+}
+/** What the camera should show: a sphere, seen from a direction. */
+export interface SceneView {
+  target: Vec3;
+  radius: number;
+  from: Vec3;
+}
 /** Measured-map tile loading, emitted as a `tileprogress` event on the host. */
 export interface MapProgress {
   loaded: number;
@@ -61,6 +75,10 @@ const PIXEL_RATIO_CAP: Record<ResolvedQuality, () => number> = {
 };
 const MIN_PIXEL_RATIO = 0.6;
 const TILE_RETRY_MS = 10_000;
+/** Shade of a map drawn without its stored colours; dark enough for marks and labels to stand out. */
+const PLAIN_MAP = "#6e6a66";
+/** Closest orbit distance in metres; a framed small object may go closer. */
+const MIN_DISTANCE = 3;
 export const INSTANCE_LIMIT = 100000;
 const MAX_TRACKS = 256;
 type Overlay<O extends T.Object3D = T.Object3D> = { buffer: GrowableGeometry; object: O };
@@ -305,6 +323,10 @@ export class SpatialRenderer {
   /** Tile id -> time of its last failed load; retried after TILE_RETRY_MS. */
   private failedTiles = new Map<string, number>();
   private cutaway = true;
+  private overlays = new Set<SceneOverlay>();
+  private view: [number, number] = [1, 1];
+  private inset: Inset = { left: 0, bottom: 0, top: 0 };
+  private plainMap = false;
   private lodClock = 0;
   private loadGeneration = 0;
   private metricsCallback: (metrics: RenderMetrics) => void;
@@ -349,7 +371,7 @@ export class SpatialRenderer {
       "(prefers-reduced-motion: reduce)",
     ).matches;
     this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 3;
+    this.controls.minDistance = MIN_DISTANCE;
     this.controls.maxDistance = 100;
     this.controls.maxPolarAngle = Math.PI * 0.495;
     this.scene.add(new T.HemisphereLight("#c1d8ff", "#25313e", 2.1));
@@ -503,7 +525,13 @@ export class SpatialRenderer {
       rect.height,
     ];
     if (!width || !height) return;
+    this.view = [width, height];
     this.camera.aspect = width / height;
+    // Centre the picture in the part of the view that no panel covers.
+    const { left, bottom, top } = this.inset;
+    if (left || bottom || top)
+      this.camera.setViewOffset(width, height, -left / 2, (bottom - top) / 2, width, height);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
     this.effects?.setSize(width, height, this.renderer.getPixelRatio());
@@ -520,6 +548,45 @@ export class SpatialRenderer {
     for (const { object } of this.tiles.values())
       this.applyStaticMaterial(object);
     this.invalidate();
+  }
+  addOverlay(overlay: SceneOverlay) {
+    this.overlays.add(overlay);
+    this.scene.add(overlay.object);
+    this.host.appendChild(overlay.labels);
+    this.invalidate();
+    // Placed at once: a label drawn anew for every sweep would otherwise be gone for a moment each time.
+    overlay.update(this.camera, ...this.view);
+  }
+  removeOverlay(overlay: SceneOverlay) {
+    if (!this.overlays.delete(overlay)) return;
+    this.scene.remove(overlay.object);
+    disposeObject(overlay.object);
+    overlay.labels.remove();
+    this.invalidate();
+  }
+  setInset(inset: Inset) {
+    if ((["left", "bottom", "top"] as const).every((side) => inset[side] === this.inset[side])) return;
+    this.inset = inset;
+    this.resizeViewport();
+  }
+  /**
+   * Draws the map in one plain shade instead of its stored colours: a twin
+   * built from the laser alone stores none, and black hides its shape.
+   */
+  setPlainMap(enabled: boolean) {
+    if (enabled === this.plainMap) return;
+    this.plainMap = enabled;
+    for (const { object } of this.tiles.values()) this.applyStaticMaterial(object);
+    this.invalidate();
+  }
+  /** Bounds of the loaded map, or null while there is none. */
+  mapBounds() {
+    return this.manifest ? normalizeBounds(this.manifest.bounds) : null;
+  }
+  frameView({ target, radius, from }: SceneView) {
+    const centre = new T.Vector3(...target),
+      distance = fitDistance(radius, this.camera.fov, ...this.view, this.inset);
+    this.flyTo(new T.Vector3(...from).setLength(distance).add(centre), centre);
   }
   setPickMode(mode: "start" | "goal" | null, height: number | null = null) {
     this.pickHeight = height;
@@ -555,6 +622,15 @@ export class SpatialRenderer {
   }
   /** Eased camera move; instant under reduced motion. */
   private flyTo(position: T.Vector3, target: T.Vector3, duration = 900) {
+    const distance = position.distanceTo(target);
+    // Neither end of the flight may be pushed back by the closest-orbit limit.
+    this.controls.minDistance = Math.min(
+      MIN_DISTANCE,
+      distance,
+      duration > 0 && !this.reducedMotion.matches
+        ? this.camera.position.distanceTo(this.controls.target)
+        : distance,
+    );
     if (this.reducedMotion.matches || duration <= 0) {
       this.flight = null;
       this.camera.position.copy(position);
@@ -583,7 +659,10 @@ export class SpatialRenderer {
       e = easeInOutCubic(t);
     this.camera.position.lerpVectors(f.fromPosition, f.toPosition, e);
     this.controls.target.lerpVectors(f.fromTarget, f.toTarget, e);
-    if (t >= 1) this.flight = null;
+    if (t >= 1) {
+      this.flight = null;
+      this.controls.minDistance = Math.min(MIN_DISTANCE, f.toPosition.distanceTo(f.toTarget));
+    }
     this.invalidate();
   }
   /**
@@ -699,6 +778,13 @@ export class SpatialRenderer {
           : [node.material]) {
           material.clippingPlanes = planes;
           material.side = T.DoubleSide;
+          // Remembered once, so that the tile's own look comes back.
+          const stored = (material.userData.stored ??= {
+            vertexColors: material.vertexColors,
+            color: material.color?.getHex(),
+          });
+          material.vertexColors = stored.vertexColors && !this.plainMap;
+          material.color?.set(this.plainMap ? PLAIN_MAP : stored.color);
           if (material instanceof T.MeshStandardMaterial) {
             material.roughness = 0.82;
             material.metalness = 0.08;
@@ -1190,6 +1276,7 @@ export class SpatialRenderer {
     if (this.intervals.length > 1200) this.intervals.shift();
     this.decorate(now);
     this.renderer.info.reset();
+    for (const overlay of this.overlays) overlay.update(this.camera, ...this.view);
     const renderStart = performance.now();
     if (this.resolved === "cinematic" && this.effects) this.effects.render();
     else if (this.resolved === "photoreal" && this.look) this.look.render();
@@ -1249,6 +1336,7 @@ export class SpatialRenderer {
       renderMode: metrics.renderMode,
       effects: metrics.effects.postprocessing ? metrics.quality : "off",
       motion: String(metrics.effects.motion),
+      camera: this.camera.position.toArray().map((v) => v.toFixed(1)).join(" "),
     });
     this.metricsCallback(metrics);
     this.frames = 0;
@@ -1412,6 +1500,8 @@ export class SpatialRenderer {
       this.pointerDown,
     );
     this.renderer.domElement.removeEventListener("pointerup", this.pointerUp);
+    for (const overlay of this.overlays) overlay.labels.remove();
+    this.overlays.clear();
     disposeObject(this.scene);
     // Our own forceContextLoss below is not a loss to recover from.
     this.unwatchContext();

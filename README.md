@@ -15,8 +15,8 @@ It comes from the K-Explore Robotics programme at KIIT: a team of six, software 
 | 15 min, 5,510 frames | Live run on the real rig over Wi-Fi, LiDAR-only | `reports/lab/README.md` |
 | p50 140 ms, p95 216 ms | Processing time per frame, live (35 ms target not met) | `reports/lab/README.md` |
 | 3.4 cm ICP residual | Fit of the live scan to the project's own twin, not accuracy | `reports/lab/README.md` |
-| 7,171 frames, 0 lost | 600 s stationary Pi-to-laptop stream over Wi-Fi, on the bench | `docs/LAB_DAY.md` |
-| 381 to 240 ms | Output-identical speed-ups, rehearsals on recorded data | `reports/rehearsal/README.md` |
+| 7,171 frames, 0 lost | 600 s stationary Pi-to-laptop stream over Wi-Fi, on the bench | `docs/history/lab_2026-11.md` |
+| 381 to 240 ms | Output-identical speed-ups, rehearsals on recorded bench data | `reports/rehearsal/README.md` |
 | 713 Python tests | Plus web unit and browser end-to-end tests | `reports/test_suite/README.md` |
 
 Not done yet: camera-LiDAR calibration, accuracy against ground truth, a moving full-room scan, a 30-minute verified
@@ -42,7 +42,7 @@ Measured so far (`reports/hardware/`): the authenticated Pi-to-laptop raw-sensor
 transport streamed real L2 and Gemini data over the laptop's Wi-Fi hotspot for
 600 s with 7,171 frames and zero losses; the real bench recordings have been run
 through the twin build and, as a loopback replay rehearsal, through the parked live
-stack (`docs/LAB_DAY.md`, "Overnight software changes"). Their headline numbers are
+stack (`docs/history/lab_2026-11.md`, "Overnight software changes"). Their headline numbers are
 self-consistency, not accuracy: 42 mm is the pose spread of a rig that never moved
 (static precision), 2.6-2.7 cm the ICP registration residual (RMSE) against the twin,
 and processing ran at p50 381 ms / p95 570 ms a frame at first and p50 240 ms / p95 296 ms after exact
@@ -57,7 +57,7 @@ One-document summary: [case study](docs/CASE_STUDY.md); what comes next (full-ro
 The bundled simulation and replay run today. See [current status](docs/PROJECT_STATUS.md),
 [repository structure](docs/REPOSITORY_STRUCTURE.md), and the
 [Pi/Windows deployment handoff](docs/RASPBERRY_PI_WINDOWS.md). Historical Jetson
-profiles, plans and test evidence are retained for provenance, not active setup.
+plans and test evidence are retained for provenance, not active setup.
 
 ## Start
 
@@ -110,8 +110,7 @@ For architecture, first physical setup and private deployment, read
 [architecture](docs/AETHERTWIN_ARCHITECTURE.md),
 [physical commissioning](docs/PHYSICAL_COMMISSIONING.md),
 [Pi/Windows setup](docs/RASPBERRY_PI_WINDOWS.md) and
-[gateway setup](deployment/gateway/README.md). The `deployment/edge/` NVIDIA
-recipe is retained as a historical alternative. Do not install the Windows/x86
+[gateway setup](deployment/gateway/README.md). Do not install the Windows/x86
 locks or the complete ML stack on the Pi capture node.
 
 ## Workflows
@@ -121,9 +120,9 @@ locks or the complete ML stack on the Pi capture node.
 | `sim` | Simulate all sensors and process observations through the full stack | `python main.py --mode sim --headless --max-frames 30` |
 | `replay` | Replay bounded NPZ chunks with their calibration and matching twin | `python main.py --mode replay --input assets/sample_recording --headless` |
 | `build-twin` | Register explicitly empty-room scans; reconstruct TSDF/Poisson surfaces and measured free space | `python main.py --mode build-twin --commissioning-mode stations --input assets/twin_seed7/commissioning --output artifacts/rebuilt_twin` |
-| `pretrain` | Train the shared point encoder/spatial hierarchy with 60% masked patches and Chamfer loss | `python main.py --mode pretrain --epochs 2 --max-frames 12 --output assets/checkpoints/point_mae.pt` |
+| `pretrain` | Train the shared point encoder/spatial hierarchy with 60% masked patches and Chamfer loss | `python main.py --mode pretrain --epochs 2 --max-frames 12 --output artifacts/my_point_mae.pt` |
 | `train` | Train camera features plus seven-class semantics and scene flow | `python main.py --mode train --epochs 24 --mae-checkpoint assets/checkpoints/point_mae.pt --output artifacts/trained.pt` |
-| `evaluate` | Evaluate independent scene seeds and compare learned outputs with baselines | `python main.py --mode evaluate --output artifacts/evaluation.json` |
+| `evaluate` | Evaluate independent scene seeds and compare learned outputs with baselines | `python main.py --mode evaluate --output artifacts/my_evaluation.json` |
 | `calibrate` | Solve measured 3D-to-2D correspondences with RANSAC/LM refinement and uncertainty reporting | `python main.py --mode calibrate --input observations.npz --output artifacts/measured_calibration.json` |
 | `live` | Acquire required L2, IMU and Gemini streams through their official SDKs | `python main.py --mode live --twin /path/to/measured_twin --config /path/to/lab.yaml` |
 | `hil-test` | Run ordinary observation diagnostics and separately labelled virtual targets | `python main.py --mode hil-test --max-frames 8 --output artifacts/diagnostic-new` |
@@ -152,7 +151,11 @@ New moving scans use `auto`/`mobile` and continuous IMU history; overlapping raw
 sweeps are rejected. Stationarity is never inferred from zero gyro alone.
 Recording queues, chunks and disk quotas are configurable under `recording`.
 Incomplete async captures retain `recording_status.json`; normal replay rejects
-them and verifies chunk checksums. Explicit recovery is a separate operation.
+them and verifies chunk checksums. Ctrl-C closes a recording properly, and so does
+SIGTERM on Linux; on Windows ending the process from outside counts as a crash.
+After a crash or power loss, first make sure that nothing writes to the folder
+any more, then delete `.recording.lock` in it: every chunk listed in the
+manifest replays, and only frames not yet written to a chunk are lost.
 Use `--rebuild-twin` to build a fresh simulator reconstruction under
 `artifacts/twin_seed<seed>`, or add `--twin <folder>` to choose its location.
 
@@ -181,7 +184,8 @@ flowchart LR
   patterns do not turn them into nearest-neighbor guesses. Camera pairs use
   row-major image order, and the first interval has no valid previous pairs.
   `assets/ground_truth_example` contains two raw sensor frames and separate
-  truth sidecars. Reproduce it with `python tools/export_ground_truth_example.py`.
+  truth sidecars. Reproduce it with
+  `python tools/export_ground_truth_example.py --output artifacts/ground_truth_example`.
 - World coordinates are right-handed with Z up. Camera coordinates are X right,
   Y down, Z forward. LiDAR points retain acquisition offsets from sweep start;
   deskewed snapshots are referenced to sweep end. Distances are metres and times
@@ -221,13 +225,14 @@ evaluation seeds 201–202. Seeds vary geometry, material colors, and motion.
 The bundled checkpoint was selected on validation performance after a 24-epoch
 run initialized from the supplied masked-pretraining checkpoint.
 
-Current held-out results over 24 frames are in `artifacts/evaluation.json`:
+Current held-out results over 24 frames are in `artifacts/evaluation.json`
+(24 December 2026, CPU, Windows; Linux gives the same to three decimals):
 
 | Metric | Trained model | Baseline |
 |---|---:|---:|
-| Seven-class mean IoU | 0.9851 | 0.0971 majority class |
-| Dynamic scene-flow endpoint error | 0.0219 m | 0.0376 m zero motion |
-| All-voxel scene-flow endpoint error | 0.0119 m | 0.0010 m zero motion |
+| Seven-class mean IoU | 0.9832 | 0.0971 majority class |
+| Dynamic scene-flow endpoint error | 0.0199 m | 0.0372 m zero motion |
+| All-voxel scene-flow endpoint error | 0.0118 m | 0.0010 m zero motion |
 
 The all-voxel baseline benefits from the many static points and is better than
 the learned flow there. These small, procedurally generated scenes do not prove
@@ -241,7 +246,7 @@ example** is included at `assets/supervised_example/dataset.json`:
 
 ```sh
 python main.py --mode train --input assets/supervised_example/dataset.json --checkpoint assets/checkpoints/synthetic.pt --epochs 5 --output artifacts/fine_tuned.pt
-python main.py --mode evaluate --input assets/supervised_example/dataset.json --checkpoint artifacts/fine_tuned.pt --output artifacts/annotated_evaluation.json
+python main.py --mode evaluate --input assets/supervised_example/dataset.json --checkpoint artifacts/fine_tuned.pt --output artifacts/my_annotated_evaluation.json
 ```
 
 Each scene entry names `scene_id`, `recording`, `labels`, `twin`, and `mobile`.
@@ -263,6 +268,18 @@ The checkpoint has seven classes: ground, architecture, pedestrian, moving
 robot/cart, new static hazard, thin wire/cable, and permeable foliage. Newly
 placed hazards receive map-residual and persistence context, rather than being
 inferred from material color alone.
+
+### Tools that work on a saved map
+
+| Tool | What it gives | How far it is proven |
+|---|---|---|
+| `tools/change_report.py` | What appeared, went or moved between two scans, as a printable page; the studio can show the file | Real, unchanged scenes: 0 false changes in 44 comparisons. Finding changes: simulated rooms only (`reports/change_report/README.md`) |
+| `tools/room_survey.py` | Length, width, ceiling height, floor area and free floor on one page, each with its error or "not known" | Simulated rooms only (same README) |
+| Studio guides | A five-step guided tour and a change view (`docs/SHOWCASE.md`) | Browser tests; figures are checked against their sources |
+| [Six lessons](docs/learn/README.md) | Poses, deskew, scan matching, occupancy, tracking, honest measurement, each with a small experiment | Each experiment is a test |
+
+Both tools refuse instead of guessing when a scan is bent or two scans do not fit together. They do not notice bends of about 0.1 m
+and less.
 
 ## Command center
 

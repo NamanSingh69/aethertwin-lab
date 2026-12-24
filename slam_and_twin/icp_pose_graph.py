@@ -134,7 +134,9 @@ def point_to_plane_icp(source,target,initial=None,max_distance=.45,iterations=30
         delta=-np.linalg.lstsq(information+1e-8*np.eye(6),rhs,rcond=1e-10)[0]
         T=se3_exp(delta)@T;rmse=float(np.sqrt(np.mean(r*r)))
         if np.linalg.norm(delta)<1e-6:break
-    return _rigid_transform(T),{'fitness':fitness,'rmse':rmse,'information':information,
+    # Share of the evidence that holds the weakest direction of movement (1/3: all alike; 0: free to slide, as along a bare corridor).
+    held=information[3:,3:];strength,axes=np.linalg.eigh(held);weakest=float(max(0.,strength[0])/max(np.trace(held),1e-12))
+    return _rigid_transform(T),{'fitness':fitness,'rmse':rmse,'information':information,'weakest_direction':weakest,'weakest_axis':axes[:,0].tolist(),
         'normal_support':min(12,ref.input_count),'reliable_target_points':len(dst),'information_rank':rank}
 
 

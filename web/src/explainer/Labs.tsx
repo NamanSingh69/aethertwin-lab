@@ -16,31 +16,26 @@ import {
 
 type Draw = (ctx: CanvasRenderingContext2D, size: number, color: (name: string) => string) => void;
 
-/** Square canvas sized to its container, redrawn when `draw` changes or the theme flips. */
+/** Square canvas sized to its container, redrawn when `draw` changes or the window is resized. */
 function LabCanvas({ draw, label, onPoint }: { draw: Draw; label: string; onPoint?: (x: number, y: number) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [theme, setTheme] = useState(0);
+  const [resized, setResized] = useState(0);
   useEffect(() => {
-    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    const bump = () => setTheme((v) => v + 1);
-    media?.addEventListener?.("change", bump);
+    const bump = () => setResized((v) => v + 1);
     window.addEventListener("resize", bump);
-    return () => {
-      media?.removeEventListener?.("change", bump);
-      window.removeEventListener("resize", bump);
-    };
+    return () => window.removeEventListener("resize", bump);
   }, []);
   useEffect(() => {
     const canvas = ref.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
-    const size = canvas.clientWidth || 320, ratio = window.devicePixelRatio || 1;
+    const size = canvas.clientWidth || 320, ratio = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = canvas.height = Math.round(size * ratio);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     const styles = getComputedStyle(canvas);
     ctx.clearRect(0, 0, size, size);
     draw(ctx, size, (name) => styles.getPropertyValue(`--${name}`).trim() || "#888");
-  }, [draw, theme]);
+  }, [draw, resized]);
   return (
     <canvas
       ref={ref}
@@ -63,7 +58,7 @@ function Slider({ label, value, min, max, step, onChange, unit }: {
     <label className="lab-slider">
       <span>{label}</span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
-      <output>{value.toFixed(step < 1 ? 1 : 0)} {unit}</output>
+      <output>{value.toFixed(step < 0.1 ? 2 : step < 1 ? 1 : 0)} {unit}</output>
     </label>
   );
 }
@@ -78,7 +73,7 @@ function DeskewLab({ audience }: { audience: Audience }) {
     ctx.strokeStyle = color("line"); ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
     const [a, b] = [map([-3, 3]), map([3, -3])];
     ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.setLineDash([]);
-    ctx.fillStyle = corrected ? color("good") : color("warn");
+    ctx.fillStyle = corrected ? color("text") : color("hot");
     for (const p of points) { const [x, y] = map(p); ctx.fillRect(x - 1.5, y - 1.5, 3, 3); }
   };
   return (
@@ -129,17 +124,17 @@ function LogOddsLab({ audience }: { audience: Audience }) {
         const value = shown[y * GRID + x];
         if (Math.abs(value) < 0.05) continue;
         ctx.globalAlpha = Math.min(1, Math.abs(value) / LOG_ODDS.max + 0.15);
-        ctx.fillStyle = value > 0 ? color("warn") : color("accent");
+        ctx.fillStyle = value > 0 ? color("hot") : color("free");
         ctx.fillRect(x * cell, size - (y + 1) * cell, cell - 1, cell - 1);
       }
-    ctx.globalAlpha = 1; ctx.fillStyle = color("ink");
+    ctx.globalAlpha = 1; ctx.fillStyle = color("blue");
     ctx.beginPath(); ctx.arc(sensor[0] * cell, size - sensor[1] * cell, cell * 0.4, 0, 2 * Math.PI); ctx.fill();
   };
   // Strongest evidence among the cells the person covers.
   const sample = Math.max(...[13, 14, 15].flatMap((y) => [13, 14, 15].map((x) => shown[y * GRID + x])));
   return (
     <div className="lab">
-      <LabCanvas draw={draw} label={`Occupancy grid after ${scans} scans; orange cells are solid, blue cells are free`} />
+      <LabCanvas draw={draw} label={`Occupancy grid after ${scans} scans; coral cells are solid, dark red cells are free, the blue dot is the sensor`} />
       <div className="lab-controls">
         <div className="lab-buttons">
           <button onClick={scan}>Scan</button>
@@ -189,7 +184,7 @@ function ShapeLab({ audience }: { audience: Audience }) {
   const draw: Draw = (ctx, size, color) => {
     // Turned 35° and seen slightly from above, so a wall reads as a slanted sheet.
     const c = Math.cos(0.6), s = Math.sin(0.6), scale = size * 0.42;
-    ctx.fillStyle = color("accent");
+    ctx.fillStyle = color("text");
     for (const [x, y, z] of points) {
       const across = x * c - y * s, depth = x * s + y * c;
       ctx.fillRect(size / 2 + across * scale - 2, size / 2 - (z - 1 - 0.6 * depth) * scale - 2, 4, 4);
@@ -232,7 +227,7 @@ function RiskLab({ audience }: { audience: Audience }) {
   const ttc = timeToCollision(position, velocity, RISK.safetyRadius + RISK.entityRadius);
   const draw: Draw = (ctx, size, color) => {
     const map = world(size, half), step = size / 48;
-    ctx.fillStyle = color("warn");
+    ctx.fillStyle = color("hot");
     for (let i = 0; i < 48; i++)
       for (let j = 0; j < 48; j++) {
         const p: P2 = [-half + ((i + 0.5) / 48) * 2 * half, half - ((j + 0.5) / 48) * 2 * half];
@@ -242,14 +237,14 @@ function RiskLab({ audience }: { audience: Audience }) {
       }
     ctx.globalAlpha = 1;
     const [rx, ry] = map([0, 0]), scale = size / (2 * half);
-    ctx.strokeStyle = color("good"); ctx.lineWidth = 2;
+    ctx.strokeStyle = color("text"); ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(rx, ry, RISK.safetyRadius * scale, 0, 2 * Math.PI); ctx.stroke();
-    ctx.fillStyle = color("good"); ctx.font = "12px sans-serif";
+    ctx.fillStyle = color("text"); ctx.font = '14px "Schibsted Grotesk", sans-serif';
     ctx.fillText("robot", rx + RISK.safetyRadius * scale + 4, ry + 4);
     const [px, py] = map(position);
-    ctx.fillStyle = color("ink"); ctx.beginPath(); ctx.arc(px, py, RISK.entityRadius * scale, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = color("text"); ctx.beginPath(); ctx.arc(px, py, RISK.entityRadius * scale, 0, 2 * Math.PI); ctx.fill();
     const [hx, hy] = map([position[0] + velocity[0], position[1] + velocity[1]]);
-    ctx.strokeStyle = color("ink"); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(hx, hy); ctx.stroke();
+    ctx.strokeStyle = color("text"); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(hx, hy); ctx.stroke();
   };
   return (
     <div className="lab">
@@ -261,12 +256,14 @@ function RiskLab({ audience }: { audience: Audience }) {
       <div className="lab-controls">
         <Slider label="Walking speed" value={speed} min={0} max={2.5} step={0.1} unit="m/s" onChange={setSpeed} />
         <Slider label="Heading" value={heading} min={0} max={359} step={1} unit="°" onChange={setHeading} />
+        <Slider label="Person, left to right" value={position[0]} min={-4} max={4} step={0.1} unit="m" onChange={(x) => setPosition([x, position[1]])} />
+        <Slider label="Person, near to far" value={position[1]} min={-4} max={4} step={0.1} unit="m" onChange={(y) => setPosition([position[0], y])} />
         <p className="lab-readout" aria-live="polite">
           Time to contact: {Number.isFinite(ttc) ? `${ttc.toFixed(2)} s` : "no contact predicted"}
         </p>
         <p className="lab-note">
           {audience === "simple"
-            ? "Click to place the person. The orange area is where caution is needed; it stretches ahead of them as they speed up. The timer says how long until they would reach the robot's safety circle if nobody changed course."
+            ? "Click the picture or use the sliders to place the person. The coral area is where caution is needed; it stretches ahead of them as they speed up. The timer says how long until they would reach the robot's safety circle if nobody changed course."
             : `σ ahead = ${RISK.sigmaBase} + ${RISK.alphaFront}·v, σ sideways = ${RISK.sigmaBase} + ${RISK.alphaLat}·v. Contact time solves |r + v·t| = ${(RISK.safetyRadius + RISK.entityRadius).toFixed(2)} m with a stable quadratic root; "no contact" holds only under constant velocity.`}
         </p>
       </div>

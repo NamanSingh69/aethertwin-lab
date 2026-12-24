@@ -5,7 +5,7 @@ runs the real browser studio (`command_center`); they differ in where the sensor
 
 | Tier | When | Data | Say |
 |---|---|---|---|
-| **A. Live rig** | Step 8 of `docs/LAB_DAY.md` worked (Pi, L2, camera, commissioned twin) | the sensors over Wi-Fi | "live" |
+| **A. Live rig** | Steps 1-8 of `docs/LAB_DAY.md` passed (Pi, L2, camera, commissioned twin) | the sensors over Wi-Fi | "live" |
 | **B. Recorded-data rehearsal** | the rig or Wi-Fi fails on the day | a real bench recording replayed over the real transport on loopback | "recorded real data, not live" |
 | **C. Simulation** | no twin and no recording usable | simulated sensors | "simulation" |
 
@@ -22,9 +22,9 @@ runs the real browser studio (`command_center`); they differ in where the sensor
 
 ## Tier A: live rig
 
-Run the step 8 command from `docs/LAB_DAY.md` (with `--parked`, from `.venv-gpu`), add `--open-browser`, or open
-http://127.0.0.1:8080/ yourself. If the monitor calibration failed, run it with `--lidar-only` and the LiDAR-only twin
-(LAB_DAY step 5 fallback): the studio then reports `calibration_measured: false`; call it LiDAR-only.
+Run the step 10 command from `docs/LAB_DAY.md` (with `--parked`, from `.venv-gpu`); it opens the browser, or open
+http://127.0.0.1:8090/ yourself. If the monitor calibration failed, run it with `--lidar-only` and the LiDAR-only twin
+(the step 5 fallback in `docs/LAB_DAY.md`): the studio then reports `calibration_measured: false`; call it LiDAR-only.
 
 ## Tier B: recorded real data (one command, ~1 minute to start)
 
@@ -61,7 +61,7 @@ was calibrated). The 60 s recording loops, and it has no people walking, so trac
 
 - First Pi-to-laptop stream over Wi-Fi: 60 s, 716 frames, zero loss, 5.17 MB/s (`reports/hardware/pi/README.md`).
 - A rig that never moved: pose spread 42 mm with 4 sweeps per scan and the IMU bias, 13.7 m with 1 sweep per scan
-  (`docs/LAB_DAY.md`, overnight table). That is static precision (pose jitter), not accuracy.
+  (`docs/history/lab_2026-11.md`, overnight table). That is static precision (pose jitter), not accuracy.
 - 30-minute parked live rehearsal on recorded real data: no errors, 2.6 cm ICP registration RMSE against the twin, memory
   flat (`reports/rehearsal/README.md`). The RMSE says the scan fits the twin, not error against independent ground truth.
   A rehearsal, not a hardware result.

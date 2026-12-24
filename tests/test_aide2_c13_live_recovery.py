@@ -53,6 +53,7 @@ def test_a_starved_synchronizer_retries_a_few_windows_before_giving_up():
     class Client:
         fatal=None;faults={};state='streaming'
         def status(self):return {'state':'streaming','segment':1,'last_error':None,'outage_seconds':0}
+        def stream_ages(self):return {}
     class Sync:
         def __init__(self,ready_after):self.calls=0;self.ready_after=ready_after
         def synchronize(self):
@@ -61,7 +62,7 @@ def test_a_starved_synchronizer_retries_a_few_windows_before_giving_up():
         def next_frame(self):time.sleep(.02);raise TimeoutError('no sweep yet')
     def source(ready_in,retries):
         s=object.__new__(RemoteSensorSource);s.client=Client();s.lock=threading.Lock();s.sync_segment=s.consumer_segment=0
-        s.sync=Sync(time.monotonic()+ready_in);s.lidar=Lidar();s.sync_timeout=.1;s.max_outage=10.;s.sync_retries=retries;s.sync_timeouts=0
+        s.sync=Sync(time.monotonic()+ready_in);s.lidar=Lidar();s.sync_timeout=.1;s.max_outage=10.;s.sync_retries=retries;s.sync_timeouts=0;s.max_stream_gap=0.
         s._finish=lambda result:result;return s
     # The old code raised after the first window; the exact count of retried windows depends on scheduling.
     starved=source(.25,3);assert next(starved)=='frame' and 1<=starved.sync_timeouts<=3

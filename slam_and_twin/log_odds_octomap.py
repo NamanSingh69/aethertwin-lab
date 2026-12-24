@@ -59,7 +59,8 @@ def _packed_key(coords):
     """(lo, span, key): one mixed-radix int64 key over the min-shifted (n,3) int64 columns, monotone in lexicographic
     row order, so sorting keys sorts rows exactly as np.unique(axis=0) does. None when the box does not fit in 62 bits;
     spans are Python ints, so extreme (e.g. NaN-cast) coordinates cannot wrap into a false fit."""
-    lo=coords.min(0);span=[int(a)-int(b)+1 for a,b in zip(coords.max(0).tolist(),lo.tolist())]
+    columns=[coords[:,j] for j in range(3)]  # column by column: several times faster than a reduction over axis 0
+    lo=np.array([c.min() for c in columns],np.int64);span=[int(c.max())-int(a)+1 for c,a in zip(columns,lo)]
     if span[0]*span[1]*span[2]>=(1<<62):return None
     shifted=coords-lo;return lo,span,(shifted[:,0]*span[1]+shifted[:,1])*span[2]+shifted[:,2]
 
@@ -140,6 +141,10 @@ class SparseMultiReturnVoxelMap:
 
     def is_known(self,points):return self.query(points,True)[1]
 
+    def _apply_arrays(self,traversed,unique,solid,permeability):
+        """Array hook of a storage backend, tried first: the sorted traversed and hit cells. False: use _apply_evidence."""
+        return False
+
     def _apply_evidence(self,free,hits,penetrations):
         """Per-cell evidence hook; storage backends may group independent keys."""
         cells=self.cells;t=self.timestamp;decay=_DecayFactors(self.decay_rate,t);minimum=self.minimum;maximum=self.maximum
@@ -177,7 +182,7 @@ class SparseMultiReturnVoxelMap:
         self.timestamp=float(self.timestamp+.1 if timestamp is None else timestamp)
         coords=np.floor(xyz/self.voxel_size).astype(np.int64)
         unique,inv,counts,grouping,starts=_unique_voxels(coords)
-        free=set();hits={};penetrations={}
+        free=set();hits={};penetrations={};traversed=np.empty((0,3),np.int64)
         if return_metadata_valid and beam_ids is None:raise ValueError("Multi-return integration requires beam identity")
         if integrate_rays and n:
             if beam_ids is None:finals=np.arange(n)
@@ -195,7 +200,6 @@ class SparseMultiReturnVoxelMap:
             else:
                 traversed=traverse_beams(origins[finals],xyz[finals],self.voxel_size,max_cells=self.max_traversal_cells)
                 self.last_ray_backend='python_batched_reference'
-            free=set(map(tuple,np.asarray(traversed).tolist()))
         if n:
             # Aggregate each return once. Repeatedly scanning inv for every
             # voxel was O(points * voxels), particularly costly at camera scale.
@@ -205,10 +209,12 @@ class SparseMultiReturnVoxelMap:
                 permeability=np.bincount(inv,weights=score,minlength=len(unique))/counts
             else:
                 solid=np.ones(len(unique),bool);permeability=np.zeros(len(unique))
-            unique_keys=list(map(tuple,unique.tolist()))
-            hits={key:(.85 if is_solid else .25) for key,is_solid in zip(unique_keys,solid.tolist())}
-            penetrations=dict(zip(unique_keys,permeability.tolist()))
-        self._apply_evidence(free.difference(hits),hits,penetrations)
+        if not n or not self._apply_arrays(traversed,unique,solid,permeability):
+            if n:
+                free=set(map(tuple,traversed.tolist()));unique_keys=list(map(tuple,unique.tolist()))
+                hits={key:(.85 if is_solid else .25) for key,is_solid in zip(unique_keys,solid.tolist())}
+                penetrations=dict(zip(unique_keys,permeability.tolist()))
+            self._apply_evidence(free.difference(hits),hits,penetrations)
         self._updates+=1
         if self._updates%50==0 and np.isfinite(self.max_age) and getattr(self,'eager_pruning',True):
             stale=[k for k,v in self.cells.items() if self.timestamp-v[2]>self.max_age]

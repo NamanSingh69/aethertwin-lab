@@ -1,0 +1,50 @@
+{
+  "refused": "ambiguous: another pose 6.80 m away scores 0.702 against 0.760 (symmetric or repeated geometry, or too little overlap)",
+  "frame": "twin floor frame, metres, z up",
+  "before": "monday",
+  "after": "other",
+  "scans": {
+    "before": {
+      "name": "monday",
+      "kind": "twin",
+      "viewpoints": 4,
+      "frames": 4,
+      "returns_used": 83200
+    },
+    "after": {
+      "name": "other",
+      "kind": "twin",
+      "viewpoints": 4,
+      "frames": 4,
+      "returns_used": 83200
+    }
+  },
+  "alignment": {
+    "accepted": false,
+    "reason": "ambiguous: another pose 6.80 m away scores 0.702 against 0.760 (symmetric or repeated geometry, or too little overlap)",
+    "after_to_before": null,
+    "moved_m": null,
+    "turned_deg": null,
+    "tilt_deg": null,
+    "match_share": null,
+    "residual_m": null,
+    "see_through_share": null,
+    "score": 0.7599,
+    "second_score": 0.7021,
+    "contradicted": null,
+    "rival_contradicted": null,
+    "places_tried": 4,
+    "places_found": 0,
+    "viewpoints_checked": 0,
+    "worst_shift_m": null,
+    "worst_shift_deg": null
+  },
+  "evidence": "SYNTHETIC scans: this says nothing about a real room.",
+  "limits": [
+    "It was tried on things at least 0.3 m wide and 0.4 m high. Smaller ones may be missed, and so may anything more than about 5 m from every place the LiDAR stood. Anything that moved less than 0.15 m counts as the same.",
+    "An upright LiDAR sees nothing below its own height, so low objects near it are missing from both scans.",
+    "Somebody who stood or sat still for most of one scan is listed like furniture. Somebody who walked past is left out.",
+    "Two separate changes of the same size can be reported as one move.",
+    "A room that looks the same turned around can be laid down the wrong way when much has changed at once. Check that the walls in the plan make sense."
+  ]
+}

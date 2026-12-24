@@ -106,7 +106,13 @@ class SensorSynchronizer:
         if len(self.imu)==self.imu.maxlen:self.imu_dropped+=1
         self.imu.append(sample)
     def synchronize(self):
-        if not self.lidar or not self.camera:return None
+        """The oldest sweep that has its image and IMU, or None. Sweeps the camera has already moved past are dropped here:
+        waiting on one keeps every later sweep out too, and the short buffers then never line up again."""
+        while self.lidar and self.camera:
+            waiting=len(self.lidar);result=self._oldest()
+            if result is not None or len(self.lidar)==waiting:return result
+        return None
+    def _oldest(self):
         frame=self.lidar[0];end=frame.timestamp+frame.sweep_duration
         # Merge native frame IMUs with subsequent buffered packets so a camera
         # captured just after sweep-end can wait for measured IMU coverage.
@@ -119,10 +125,11 @@ class SensorSynchronizer:
         if len(imu)<2 or imu[0].timestamp>coverage_start+1e-6 or imu[-1].timestamp<end-1e-6:
             self.missing+=1;return None
         covered=[c for c in self.camera if frame.timestamp-1e-6<=c[0]<=imu[-1].timestamp+1e-6]
-        if not covered:self.missing+=1;return None
-        candidate=min(covered,key=lambda c:abs(c[0]-end));error=abs(candidate[0]-end)
+        candidate=min(covered,key=lambda c:abs(c[0]-end),default=None);error=np.inf if candidate is None else abs(candidate[0]-end)
         if error>self.tolerance:
-            if self.camera[-1][0]>end+self.tolerance:self.lidar.popleft();self.dropped+=1
+            # An image within tolerance may only be waiting for its IMU cover, which comes with the next sweep.
+            coming=any(abs(c[0]-end)<=self.tolerance for c in self.camera)
+            if self.camera[-1][0]>end+self.tolerance and not coming:self.lidar.popleft();self.dropped+=1
             self.missing+=1;return None
         self.lidar.popleft()
         self.last_output_end=end

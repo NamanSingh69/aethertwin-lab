@@ -17,6 +17,10 @@ const BUDGET_KB = {
   benchmark: 4,
   explainer: 14,
   photoreal: 9,
+  // Loaded when a visitor starts the tour or opens the change view.
+  Tour: 5,
+  ChangePanel: 4,
+  annotations: 3,
   UnrealBloomPass: 6,
   appearance: 2,
   viewParams: 1,

@@ -1,0 +1,74 @@
+SENSOR CART MOUNT AND ANTI-TIP BARS, version 2 - PRINT NOTES
+All strength and tipping figures are SIMULATED or ESTIMATED. Nothing has been printed, loaded or measured on the real cart.
+
+ORDER: print 1_hole_gauge first. Do not print the rest until the measurements below are entered.
+The STL files are already turned for the bed. Assumed printer: 220 x 220 x 250 mm, 0.4 mm nozzle, PETG. No supports anywhere.
+
+file                     qty  bed side        layer  walls  infill
+1_hole_gauge              1   labels up       0.20   3      40%
+2_column_foot             1   flat rear face  0.20   4      35%  (5 mm brim)
+3_sensor_head             1   flat top        0.20   4      40%
+4_lidar_seat_level        1   flat side       0.20   4      40%
+5_lidar_seat_tilt15       1   flat side       0.12   4      40%
+6_computer_tray           1   plate           0.20   4      30%
+7_battery_tray            1   floor           0.20   3      25%  (5 mm brim)
+8_bar_bracket             4   bare side       0.20   5      50%
+9_skid_foot               4   flat top        0.20   5      50%
+Filament: about 458 g in all (slicer-style estimate), so have 0.6 kg.
+
+The motor driver board now in the middle of the deck has no place in this design yet: move it before you fit the tray.
+
+METAL AND HARDWARE FOR THE BARS
+20 x 20 mm aluminium extrusion, 6 mm slot: 2 pieces of 300 mm (one 1 m length).
+16 M4 T-nuts for that slot, 16 M4 x 12 cap screws, 16 M4 washers.
+4 M4 x 20 cap screws and lock nuts replace the battery tray's M4 x 12 deck bolts.
+The full shopping list, with the inserts and other screws, is in the design's Build it tab.
+
+MEASURE FIRST (guessed from photos; the design's values are in brackets)
+ 1. Deck holes: do four match the tray at (89.9, +-38.5) and (-96.3, +-38.5) mm from the point under the LiDAR,
+    and does one on each side, front and back, meet the column's slots near (-10, +-43.5) and (40, +-43.5)?
+ 2. Deck length, width, thickness and material (216 x 102 x 3 mm; looks like acrylic)
+ 3. Deck top above the floor (55 mm). This sets the skid height; the slots only give +-3 mm.
+ 4. Wheel axle position, wheel diameter, width and spacing (30 mm behind the middle, 65, 24, 128 mm)
+ 5. Caster contact point (80 mm ahead) and its swing: nothing may pass 30 mm from its pivot at bar height
+ 6. Motor and wiring space under the deck
+ 7. Cart mass (300 g with wheels), battery mass and size (450 g, 145 x 50 x 40 mm)
+ 8. LiDAR hole circle and its rotation (51 mm, 22.5 or 67.5 degrees) and camera rear holes (95 mm apart): use the gauge
+
+CAMERA
+Two M4 x 8 screws hold it straight to the printed head at a fixed angle. There is no ball head or adjustable joint.
+Calibrate after building and after any loosened screw.
+
+TIPPING. Criterion set beforehand: at least 10 N at the LiDAR window and 25 degrees, every direction.
+Static estimate, rigid cart, wheels held, rig 2.1 kg, centre of gravity about 87 mm above the floor. Worst direction:
+  first design, LiDAR base 154 mm above deck, no bars      2.1 N   15 deg   fails
+  lower column only (base 110), no bars                    2.4 N   17 deg   fails
+  bars, base 154 (column height 132)                      10.7 N   51 deg   passes, little margin
+  bars, base 110 (column height 88), recommended          12.9 N   54 deg   passes
+  the same with the 15 degree seat                        12.5 N   53 deg   passes
+  the same with no battery aboard                         10.0 N            on the limit
+  battery 10 mm lower: no useful change (12.9 N)
+The wheels still lift at about 3 N; the cart then rocks a few degrees until a skid lands. That spoils a scan.
+
+PHYSICS SIMULATION (rolling wheels, free cart)
+  10 N push at the LiDAR, five directions: stays up, tilts 5.6 degrees at most
+  14 N sideways: stays up but tilts 20 degrees. 20 N sideways for 0.6 s: GOES OVER
+  5 N snag at deck height at about 0.5 m/s, pulling back and sideways: stays up
+  Rolling off a 5 mm edge, one side first: stays up, 2.5 degrees
+  5 mm cable crossed with a 6 N push: gets over, tilts 5 degrees
+
+STRENGTH, simulated for a typical PETG print with its real layer direction, room temperature, target factor 3 and 1 mm:
+  bar bracket (weakest)   4.1   0.31 mm   whole weight on one skid plus a 20 N knock
+  column                  5.4   0.19 mm   20 N knock at the LiDAR
+  15 degree seat, 60 C    6.4   0.07 mm   20 N knock
+  camera ears             6.9   0.16 mm   20 N knock
+  skid foot               7.8   0.15 mm   whole weight plus 20 N
+  head                   23.7   0.20 mm   20 N knock
+All fail first where layers pull apart. Not covered: the deck itself (rough hand estimate 17 MPa beside a bolt, without
+stress raisers, which matters if it is acrylic), screws, inserts, T-nut slip, repeated or sudden loads, creep.
+
+VIEWS (rays against the model, cables not included)
+Camera 94 x 68 degrees and LiDAR down to 3 degrees below level: nothing in the way, level and tilted seat.
+Lower column: LiDAR window about 201 mm above the floor instead of 245; anything lower is still unseen with the level seat.
+The camera sees the floor from about 0.20 m ahead instead of 0.26 m.
+The bars make the cart about 310 mm square, so allow for it in narrow gaps.

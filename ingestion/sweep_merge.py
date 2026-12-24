@@ -40,7 +40,8 @@ def merge_frames(frames):
     rplidar=next((f for f in reversed(frames) if f.rplidar_s2_points is not None),last)
     diagnostics={**camera.diagnostics,'merged_sweeps':len(frames),'merged_frame_ids':[int(f.frame_id) for f in frames],
                  'merged_sweep_start_gaps_s':[float(b.timestamp-(a.timestamp+a.sweep_duration)) for a,b in zip(frames,frames[1:])]}
-    if any(f.diagnostics.get('synthetic') for f in frames):diagnostics['synthetic']=True
+    for key in ('synthetic','segment_start'):
+        if any(f.diagnostics.get(key) for f in frames):diagnostics[key]=True
     return replace(last,frame_id=first.frame_id,timestamp=start,sweep_duration=duration,lidar_points=np.concatenate(points).astype(first.lidar_points.dtype),
         imu_samples=tuple(imu[t] for t in sorted(imu)),lidar_origins=np.concatenate(origins) if any_origins else None,
         beam_ids=None if any(b is None for b in beams) else np.concatenate(beams),

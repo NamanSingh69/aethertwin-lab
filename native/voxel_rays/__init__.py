@@ -50,7 +50,15 @@ class TraversalResult:
     backend: str
     def unique_keys(self):
         keys=self.keys
-        if len(keys) and int(keys.min())>=-PACK_OFFSET and int(keys.max())<PACK_OFFSET:
+        if len(keys):
+            lo=[int(keys[:,j].min()) for j in range(3)];span=[int(keys[:,j].max())-lo[j]+1 for j in range(3)];cells=span[0]*span[1]*span[2]
+            if cells<=min(4*len(keys),1<<24):
+                # Many rays in a small box (an indoor sweep): mark the cells and read them back in lexicographic order.
+                seen=np.zeros(cells,bool);seen[((keys[:,0]-lo[0])*span[1]+keys[:,1]-lo[1])*span[2]+keys[:,2]-lo[2]]=True
+                index=np.flatnonzero(seen);unique=np.empty((len(index),3),np.int64)
+                unique[:,2]=index%span[2]+lo[2];index//=span[2];unique[:,1]=index%span[1]+lo[1];unique[:,0]=index//span[1]+lo[0]
+                return unique
+        if len(keys) and min(lo)>=-PACK_OFFSET and max(a+b for a,b in zip(lo,span))<=PACK_OFFSET:
             # Offset-binary packing of three 21-bit fields keeps signed lexicographic order, so a 1-D unique
             # gives exactly the rows and order of the 3-column sort (and is several times faster).
             packed=np.unique(((keys[:,0]+PACK_OFFSET)<<42)|((keys[:,1]+PACK_OFFSET)<<21)|(keys[:,2]+PACK_OFFSET))

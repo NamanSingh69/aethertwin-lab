@@ -32,7 +32,7 @@ dependencies = {file = ["requirements-core.txt"]}
 py-modules = ["main"]
 
 [tool.setuptools.packages.find]
-include = ["core*", "ingestion*", "slam_and_twin*", "perception_ml*", "tracking_and_navigation*", "visualization*", "command_center*", "hardware_halo*", "native*", "diagnostics*", "maintenance*"]
+include = ["core*", "ingestion*", "slam_and_twin*", "perception_ml*", "tracking_and_navigation*", "visualization*", "command_center*", "hardware_halo*", "native*", "diagnostics*"]
 
 [tool.setuptools.package-data]
 "native.voxel_rays" = ["lib/*/*.dll", "lib/*/*.so", "lib/*/manifest.json", "*.c", "*.md"]

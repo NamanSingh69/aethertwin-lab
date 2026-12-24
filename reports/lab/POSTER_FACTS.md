@@ -23,8 +23,8 @@ Institute of Industrial Technology (Deemed to be University), Bhubaneswar; GROUP
 | Number | What it is | Source |
 |---|---|---|
 | 60 s, 716 frames, 0 lost, 5.17 MB/s | first Pi-to-laptop stream over Wi-Fi (bench) | reports/hardware/pi/README.md |
-| 600 s, 7,171 frames, 0 lost, clocks within ±0.9 ms | long stationary stream (bench) | docs/LAB_DAY.md |
-| 42 mm pose spread | static precision of a rig that never moved (bench), NOT accuracy | docs/LAB_DAY.md |
+| 600 s, 7,171 frames, 0 lost, clocks within ±0.9 ms | long stationary stream (bench) | docs/history/lab_2026-11.md |
+| 42 mm pose spread | static precision of a rig that never moved (bench), NOT accuracy | docs/history/lab_2026-11.md |
 | 120 s, 1,435 sweeps at 11.98 Hz, 0 lost, IMU 251 Hz | lab recording on the cart, 5 Nov | reports/lab/README.md |
 | 359 scans, 14,093 measured cells, 61,367 surface points | the lab twin built from that recording (one viewpoint; floor from the tape) | reports/lab/README.md |
 | fitness 0.985, ICP RMSE 3.4 cm | live run localized against the twin: a FIT, NOT accuracy | reports/lab/README.md |

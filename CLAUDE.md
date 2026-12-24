@@ -1,9 +1,9 @@
 # AetherTwin — working notes for Claude
 
 **Next phase (operator laptop + physical rig): read `NEXT_AGENT.md` first.** It is the rulebook;
-`docs/LAB_DAY.md` is the step list (done and remaining), `docs/DEMO.md` the demo runbook (live / recorded / sim tiers),
+`docs/LAB_DAY.md` is the runbook for the next lab session (past sessions: `docs/history/lab_2026-11.md`), `docs/DEMO.md` the demo runbook (live / recorded / sim tiers),
 `docs/SHOWCASE.md` the public static replay site (export -> build:showcase -> `tools/predeploy_check.py` gate -> deploy
-only on the owner's yes) and `docs/HARDWARE_SETUP.md` the bench guide for the human. `HANDOFF.md` is history from the
+only on the owner's yes) and `docs/HARDWARE_SETUP.md` the bench guide for the human. `docs/history/HANDOFF.md` is history from the
 improvement pass. Keep `PROGRESS.md` local/untracked.
 
 Python 3.12 research platform (LiDAR/RGB-D perception, mapping, tracking, planning) plus a
@@ -27,6 +27,10 @@ that was not measured; visual effects are presentation-only and must say so.
   Summary docs: `docs/CASE_STUDY.md`, `docs/FUTURE_WORK.md`, `docs/RESUME_ENTRY.md`.
 - Photoreal: `web/src/scene/photoreal.ts` (lazy quality tier, presentation only) and the visual-only photo
   capture layer (`command_center/appearance.py`, `--appearance DIR`, `docs/LAB_APPEARANCE.md`).
+- Map tools: `tools/change_report.py` and `tools/room_survey.py` (logic in `slam_and_twin/`, results and limits in
+  `reports/change_report/README.md`); exit code 2 = refused, never read it as "nothing changed". Studio side: `web/src/tour/`,
+  `web/src/components/changes/`. Lessons: `docs/learn/` with `tools/learn/`. Odometry packages were tried and dropped:
+  `reports/odometry/README.md`; rerun `tools/odometry_comparison.py` on the first real moving scan.
 - `web/tests/` Vitest unit/contract tests; `web/e2e/` Playwright (`mock/`, `live/`, `support/`).
 - `tests/` pytest; `tools/` scripts; `docs/` architecture/status; `reports/`, `artifacts/` evidence.
 
@@ -104,11 +108,11 @@ that was not measured; visual effects are presentation-only and must say so.
    (USB 2, 640x400) and ESP32-S3 serial link brought up; first 60 s Pi-to-laptop stream over Wi-Fi
    (`9c96ae2`, `reports/hardware/`). LEDs, wired transport and long/moving recordings not done.
    Overnight 5 Nov (`3879fd3`..`8975693`): the real bench recordings through build-twin and a 30-minute parked live
-   rehearsal (`reports/rehearsal/`); fixes and new tools listed in `docs/LAB_DAY.md` "Overnight software changes".
+   rehearsal (`reports/rehearsal/`); fixes and new tools listed in `docs/history/lab_2026-11.md`.
 9. Lab 5 Nov afternoon (`reports/lab/README.md`): cart mount, empty-room recording, self-mask (no box), mounted IMU
    bias, a twin from the stationary recording, and a 15-minute LiDAR-only live run on the rig (p50 140 ms). Showcase
    plan: `docs/SHOWCASE_PLAN.md`; poster: `reports/poster/`.
-10. Next (`docs/LAB_DAY.md`): calibration with the monitor at 640x400, a moving commissioning scan that passes QA
+10. Next (`docs/LAB_DAY.md`): calibration with the four-hole board at 640x400 (monitor as fallback), a moving commissioning scan that passes QA
    (the 5 Nov push failed: 81 s, 109 deg/s turns), landmark spans, latency trials, the 30-minute run.
 11. Showcase and resume polish (21 Nov): landing page, case study, poster PDF and staging script merged as PR #10
    (`f94993e`), deployed (`docs/SHOWCASE.md` section 5), public repo synced (`aethertwin-lab`). Landing fixes and the

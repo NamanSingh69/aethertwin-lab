@@ -112,6 +112,8 @@ export interface Bootstrap {
   latest: Metadata | null;
   paused?: boolean;
   error?: string | null;
+  /** A source or recorder that did not close cleanly when the source was changed. */
+  close_warning?: string | null;
   source_active?: boolean;
   recording_id?: string;
   available_sources?: Array<

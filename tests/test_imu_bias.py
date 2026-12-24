@@ -73,3 +73,19 @@ def test_auto_bias_is_explicit_and_estimates_the_component_along_gravity():
     frames=[MultiModalSensorFrame(i,i*.08,np.zeros((1,7)),imu_samples=still(i*.08,21),sweep_duration=.08) for i in range(40)]
     bias,report,stream=resolve_auto_bias(iter(frames))
     assert report['applied'] and report['frames_inspected']<40 and list(stream)==frames
+
+
+def vibrating(seconds,push=0.,std=.22,rest=10.44,seed=1):
+    """L2 motor vibration as measured on the cart (accel std 0.37 m/s^2 over three axes, 5 Nov 2026), plus an optional push."""
+    rng=np.random.default_rng(seed);t=np.arange(int(seconds*250))/250
+    return [IMUSample(a,rng.normal(0,.004,3),np.array([push*(a>seconds/2),0,rest])+rng.normal(0,std,3)) for a in t]
+
+
+def test_auto_bias_accepts_motor_vibration_but_not_a_push():
+    from slam_and_twin.imu_static_init import gravity_bias_from_still
+    bias,report=gravity_bias_from_still(vibrating(2.))
+    assert report['applied'] and report['accel_std_m_s2']>.3 and report['accel_mean_drift_m_s2']<.1
+    np.testing.assert_allclose(bias,[0,0,10.44-9.80665],atol=.05)
+    for push in (.5,-.5):  # a gentle start: 0.5 m/s in one second, no turning
+        bias,report=gravity_bias_from_still(vibrating(2.,push=push));assert bias is None and report['reason']=='rig was not still at the start'
+    assert gravity_bias_from_still(vibrating(2.,std=.6))[0] is None  # shaken far beyond what the motor does

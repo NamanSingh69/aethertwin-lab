@@ -1,5 +1,9 @@
 # Physical commissioning: scan, then fix the rig
 
+This is the general procedure. The steps for the next session, with commands, are the runbook
+[`LAB_DAY.md`](LAB_DAY.md), and it wins where they differ: the rig's camera is on a USB 2 cable at 640x400 (not the
+USB3 and 1280×800 of step 2), and the processing host is the laptop.
+
 All physical steps below remain unverified until the rig is connected. Simulation
 and virtual targets are labelled separately. A useful lab twin is feasible, but
 there is no defensible success percentage before a representative physical

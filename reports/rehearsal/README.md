@@ -76,3 +76,10 @@ missing frames, relocalized (fitness 0.976, RMSE 2.6 cm), memory flat. Processin
 processed (about 4.7 a second). The extra power draw was not measured in this run (C46 in-process: about +8 W for this
 setting). It shows that the laptop GPU's low power state between frames costs about 40 ms a frame; the owner's power
 setting should recover this without the extra load.
+
+## `live_parked_replay_2026-12-23_10min.json` (commit 4e7f7bf, `--device cuda`, replay of `self_mask_parked`)
+
+600.9 s to the end: 7,180 sweeps received, no frame error, no reconnect, nothing missing in transport, start accepted (3.7 mm,
+0.42 deg). Processing p50 125 ms, p95 175 ms (target 35 ms: not met). The laptop had 0.6 to 1.2 GB of free RAM and Windows had
+moved most of the service out of memory (RSS 1.6 GB falling to 0.13 GB), so neither the times nor the RSS say how it runs on
+a laptop with room, and RSS cannot show a leak here. An earlier 355 s run the same day had p50 89 ms.

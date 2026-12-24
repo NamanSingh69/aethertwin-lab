@@ -90,6 +90,19 @@ export function Toast({
   );
 }
 
+/** Shown when a panel's code could not be downloaded; the studio itself keeps running. */
+export function PanelUnavailable({ onClose }: { onClose: () => void }) {
+  return (
+    <section className="commission-panel glass" role="alert">
+      <h2>This panel could not be loaded</h2>
+      <p className="caption">Check the connection, then reload the page.</p>
+      <button className="button ghost" onClick={onClose}>
+        Close
+      </button>
+    </section>
+  );
+}
+
 export function LoginPanel({
   onLogin,
 }: {

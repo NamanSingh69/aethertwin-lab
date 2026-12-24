@@ -1,8 +1,8 @@
 # AetherTwin software architecture
 
 The approved scope is retained in `SPEC.md` and
-`AETHERTWIN_IMPLEMENTATION_PLAN.md`. The supported rig profile uses L2 3D LiDAR
-with IMU, Gemini335L RGB-D and ESP32. S2 data remains readable in legacy
+`history/AETHERTWIN_IMPLEMENTATION_PLAN.md`. The supported rig profile uses L2 3D LiDAR
+with IMU, Gemini 336L RGB-D and ESP32-S3. S2 data remains readable in legacy
 recordings; the current configuration and commissioning workflow do not use it.
 
 ```mermaid
@@ -26,21 +26,25 @@ flowchart LR
   X --> G
 ```
 
-The selected deployment separates Raspberry Pi capture from Windows A2000
-localization, occupancy, inference, tracking, risk, planning and recording.
-The raw-sensor network bridge between these hosts is pending implementation and
-physical verification. The diagram describes the existing logical pipeline;
-it does not imply that distributed capture is already integrated. The
+The selected deployment separates Raspberry Pi capture from localization,
+occupancy, inference, tracking, risk, planning and recording on the operator
+laptop (Windows 11, i9-13900H, RTX 4070 Laptop GPU). The raw-sensor bridge between
+the two (`ingestion/raw_transport.py`, `capture_node.py`, `remote_source.py`) has
+carried real L2 and Gemini data over the laptop's Wi-Fi hotspot
+(`../reports/hardware/pi/README.md`); accuracy on the rig is not measured. The
+diagram describes the logical pipeline. The
 gateway validates and relays one edge stream to bounded viewers; its separate
 installation needs no neural models or sensor SDKs. The browser retains static
 GLB geometry on the GPU and receives scene updates. Rendering does not wait for
 the next perception frame. Predictions and stale observations remain labelled.
 
-Windows supports the complete simulation and offline workflow. Existing
-Windows measurements use CPU PyTorch; an A2000 CUDA installation needs its own
-verification. Ubuntu 24.04 x86 verification does not establish Pi ARM64
+Windows supports the complete simulation and offline workflow. The CUDA
+environment is `requirements-windows-cuda.lock`, validated on the RTX 4070 Laptop
+GPU with simulation only (`../reports/gpu/windows_cuda_lock_laptop.json`); the
+LiDAR-only live run on the rig is in `../reports/lab/README.md`. Ubuntu 24.04 x86
+verification does not establish Pi ARM64
 compatibility. See [the current deployment handoff](RASPBERRY_PI_WINDOWS.md).
-The NVIDIA recipe in `../deployment/edge/README.md` is historical. No board
+The earlier NVIDIA Jetson recipe was removed (git history keeps it). No board
 upgrade, firmware flash or external deployment is performed by setup.
 
 ## Memory, storage and work limits

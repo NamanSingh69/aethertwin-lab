@@ -15,7 +15,7 @@ undervoltage (2 s) after the camera's USB link reset; no throttling seen later.
 | Recording | Result |
 |---|---|
 | `self_mask_parked`, 120 s, empty room, cart on the start mark | QA WARN only: 1,435 sweeps at 11.98 Hz, no transport losses, IMU 251 Hz, camera on every sweep; start-to-end ICP 5 mm / 0.25 deg; depth valid 46 % (low camera, mostly floor) |
-| `commissioning_scan`, push | QA **FAIL**: capture stopped after 81 s (LiDAR / IMU / RGB-D sync timeout), turned at up to 109 deg/s (limit ~60), ended 0.38 m / 6 deg from the start. Not built. |
+| `commissioning_scan`, push | QA **FAIL**: capture stopped after 81 s (LiDAR / IMU / RGB-D sync timeout), turned at up to 109 deg/s (limit ~60). Not built at the time. **Corrected 23 Dec 2026:** the L2 sent no points for ~9.6 s while IMU and camera went on (cause unknown; not Wi-Fi). The earlier "ended 0.38 m / 6 deg from the start" was a false match with a look-alike place: the chained distance is 4.4 m and the images show no return. The builder does process it (244 scans, no suspect jumps, net 4.34 m; no ground truth) |
 
 Self-mask: no persistent body returns above the floor, so no box is suggested (`self_mask_suggestion.json`; a correct
 result for an upright L2 above the cart). Mounted IMU bias: `imu_bias_mounted.json`.

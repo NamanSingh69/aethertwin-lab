@@ -1,0 +1,246 @@
+/* What the landing page and the explainer share: colours, type, header, button,
+   tables, footer. Ground and text are warm; blue belongs to the sensor alone. */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("./fonts/schibsted-grotesk-latin.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Martian Mono";
+  src: url("./fonts/martian-mono-latin.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+:root {
+  --ground: #150b0c;
+  --raised: #1f1213;
+  --line: #44292a;
+  --text: #f4e4df;
+  --soft: #cdb1aa;
+  --hot: #ff7a5c;
+  --blue: #7cc4ff;
+  --edge: clamp(20px, 5vw, 88px);
+  --gap: clamp(88px, 12vw, 176px);
+  color-scheme: dark;
+  font: 400 17px/1.55 "Schibsted Grotesk", "Segoe UI", Arial, sans-serif;
+  scroll-behavior: smooth;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+body {
+  background: var(--ground);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+h1,
+h2 {
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(2.4rem, 5.7vw, 6.8rem);
+}
+h2 {
+  font-size: clamp(2.1rem, 4.4vw, 4.4rem);
+}
+p {
+  text-wrap: pretty;
+}
+a {
+  color: inherit;
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--hot);
+}
+a:hover {
+  text-decoration-thickness: 2px;
+}
+:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 3px;
+}
+ul,
+ol {
+  list-style: none;
+  padding: 0;
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+[hidden] {
+  display: none !important;
+}
+code,
+.value {
+  font-family: "Martian Mono", Consolas, monospace;
+  font-size: 0.8em;
+}
+.skip {
+  position: absolute;
+  left: var(--edge);
+  top: -80px;
+  z-index: 9;
+  background: var(--text);
+  color: var(--ground);
+  padding: 12px 18px;
+}
+.skip:focus {
+  top: 10px;
+}
+
+/* Header */
+.topbar {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px var(--edge);
+}
+.wordmark {
+  font-weight: 800;
+  font-size: 1.3rem;
+  letter-spacing: -0.03em;
+}
+.topbar a,
+.foot nav a,
+.more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+}
+.topbar a {
+  white-space: pre;
+  text-decoration: none;
+}
+.topbar a:hover {
+  text-decoration: underline;
+}
+.topbar nav {
+  display: flex;
+  gap: clamp(16px, 2.4vw, 36px);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 26px;
+  border-radius: 4px;
+  background: var(--text);
+  color: var(--ground);
+  font-weight: 700;
+  font-size: 1.0625rem;
+  text-decoration: none;
+  transition: background 0.18s;
+}
+.btn:hover {
+  background: var(--hot);
+}
+
+/* Tables */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+th,
+td {
+  vertical-align: top;
+  padding: 18px 28px 18px 0;
+  border-top: 1px solid var(--line);
+}
+thead th {
+  border: 0;
+  padding-block: 0 12px;
+  font-weight: 500;
+  font-size: 0.9375rem;
+  color: var(--soft);
+}
+tbody th {
+  font-weight: 700;
+  font-size: 1.25rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.foot {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px clamp(32px, 6vw, 112px);
+  margin-top: var(--gap);
+  padding: 40px var(--edge) 48px;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+}
+.foot nav {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+  color: var(--text);
+}
+
+@media (max-width: 899px) {
+  .topbar {
+    padding-block: 8px;
+    font-size: 0.9375rem;
+  }
+  .topbar nav {
+    gap: 14px;
+  }
+  .wordmark {
+    font-size: 1.15rem;
+  }
+  h1 {
+    font-size: clamp(2.05rem, 9.2vw, 4rem);
+  }
+  .foot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 380px) {
+  .topbar {
+    font-size: 0.875rem;
+  }
+}
+@media (max-width: 760px) {
+  /* Tables become labelled blocks; headers stay for screen readers. */
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  tbody tr {
+    display: grid;
+    gap: 6px;
+    padding: 20px 0;
+    border-top: 1px solid var(--line);
+  }
+  tbody th,
+  tbody td {
+    display: block;
+    width: auto !important;
+    padding: 0;
+    border: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+  .btn {
+    transition: none;
+  }
+}

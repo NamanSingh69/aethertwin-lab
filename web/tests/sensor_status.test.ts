@@ -117,6 +117,46 @@ describe("reported sensor availability", () => {
       "3D LiDAR reports zero current points.",
     );
   });
+  it("says why a parked start is invalid and where the next step is", () => {
+    const parked = (validity: boolean, diagnostics: Record<string, unknown>) =>
+      sensorWarnings(
+        {
+          ...observed,
+          validity: { observations: true, localization: validity },
+          diagnostics: { ...observed.diagnostics, ...diagnostics },
+        },
+        fresh,
+      ).join("\n");
+    const refused = parked(false, {
+      parked_localization: { accepted: false, reason: "insufficient overlap" },
+    });
+    expect(refused).toContain("Localization invalid (insufficient overlap)");
+    expect(refused).toContain("motion and navigation must remain held");
+    expect(refused).toContain("Events");
+    const hidden = parked(false, {
+      parked_localization: { accepted: true },
+      parked_recheck: { status: "moved", reason: "the rig has moved" },
+    });
+    expect(hidden).toContain("Localization invalid (the rig has moved)");
+    const tie = parked(true, {
+      parked_localization: {
+        accepted: true,
+        cross_check: { done: true, far_tie_m: 7.4 },
+      },
+    });
+    expect(tie).toContain("7.4 m away fits as well");
+    expect(tie).toContain("start mark");
+    expect(tie).not.toContain("Localization invalid");
+    const alone = parked(true, {
+      parked_localization: { accepted: true, cross_check: { done: false } },
+    });
+    expect(alone).toContain("not compared with the rest of the map");
+    expect(
+      parked(true, {
+        parked_localization: { accepted: true, cross_check: { done: true } },
+      }),
+    ).not.toContain("start mark");
+  });
   it("honors explicit missing camera and retains optional S2 failure information", () => {
     const missing = {
       ...observed,

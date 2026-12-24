@@ -51,6 +51,15 @@ tracking:
   # tests/test_aide2_c47_person_persistence.py. Try 3 and 5 on the rig; not yet checked against a walking person.
   person_confirm_frames: 1
   person_confirm_window: 1
+  # Opt-in, BEHAVIOUR-CHANGING: tracks seen twice or more are assigned detections before tracks seen once, so one stray
+  # detection does not move a person's identity to a new track. false = the tracker as before.
+  # SYNTHETIC evidence only (reports/tracking/README.md); not yet checked against a walking person.
+  established_first: false
+  # Opt-in, BEHAVIOUR-CHANGING: steadier people. Legs and torso detected apart become one person, a person's measured height
+  # is trusted to 0.25 m instead of 0.08 m (it follows the part of the body that was hit), and established_first applies.
+  # Every track still reaches collision checks, geofences, heatmap, halo and display. false = the tracker as before.
+  # SYNTHETIC evidence only (reports/tracking/README.md); not yet checked against a walking person.
+  stable_people: false
 planning:
   resolution: 0.25
   radius: 0.20

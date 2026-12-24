@@ -81,7 +81,7 @@ def check_serial(port='COM8'):
     try:import serial.tools.list_ports as list_ports;ports=[p.device for p in list_ports.comports()]
     except Exception as error:return [result('ESP32 status board','WARN',f'cannot list ports ({type(error).__name__})')]
     return [result('ESP32 status board','PASS' if port in ports else 'WARN',f'ports: {", ".join(ports) or "none"}',
-        '' if port in ports else f'plug the ESP32-S3 into native USB ({port}); only needed for step 7 (LEDs)')]
+        '' if port in ports else f'plug the ESP32-S3 into native USB ({port}); only needed for the optional halo LEDs')]
 
 
 def check_rehearsals():

@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 os.environ.setdefault('OMP_NUM_THREADS','4')
 os.environ.setdefault('MKL_NUM_THREADS','4')
-import argparse,json,queue,threading,time,traceback,shutil
+import argparse,json,queue,signal,threading,time,traceback,shutil
 import sys
 from pathlib import Path
 from dataclasses import replace
@@ -50,7 +50,7 @@ def _raw_recorder(path,twin_path,mobile,options=None):
 def main(argv=None):
     args=parser().parse_args(argv)
     if args.max_frames is not None and args.max_frames<1:raise ValueError('--max-frames must be positive')
-    if args.duration is not None and args.duration<=0:raise ValueError('--duration must be positive')
+    if args.duration is not None and not 0<args.duration<float('inf'):raise ValueError('--duration must be a positive number of seconds')
     torch.set_num_threads(max(1,args.threads))
     from core.configuration import load_config
     config=load_config(args.config)
@@ -120,8 +120,10 @@ def main(argv=None):
     if args.mode=='build-twin':
         if not args.input:raise ValueError('build-twin requires an explicitly empty-room recording via --input')
         source=ReplaySource(args.input)
-        try:build_commissioned_assets(source,output,config)
+        try:built=build_commissioned_assets(source,output,config)
         finally:source.close()
+        from slam_and_twin.static_twin_builder import gap_join_lines,level_line,weak_direction_line
+        for line in [*gap_join_lines(built[0].report),*filter(None,[level_line(built[0].report),weak_direction_line(built[0].report)])]:print(line,flush=True)  # again: the build's own print has scrolled away
         return 0
     if args.mode=='sim':
         from ingestion.synthetic_lab_simulator import SyntheticLabSimulator
@@ -267,4 +269,5 @@ def main(argv=None):
 
 
 if __name__=='__main__':
+    signal.signal(signal.SIGTERM,signal.default_int_handler)  # kill, systemd and docker stop: close the recording like Ctrl-C does
     raise SystemExit(main())

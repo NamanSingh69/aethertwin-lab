@@ -41,7 +41,8 @@ Windows laptop (RTX 4070 Laptop GPU) reached over its own Wi-Fi hotspot. No clou
 layer toggles, replay scrubbing, keyboard shortcuts, automatic quality tiers, and an explainer page with four
 interactive labs. The same app runs live, in simulation and as the public static replay.
 
-**Public site.** A landing page (results ledger, pipeline, rig, roadmap) plus the studio replaying 30 s of the 5 Nov
+**Public site.** A landing page that replays 135,468 of the 7.4 million laser returns of the lab recording
+(with results, limits, rig and roadmap) plus the studio replaying 30 s of the 5 Nov
 lab recording from static files. The exporter fails if an address, path or device identifier would leak into public
 files, and a scripted gate (`tools/predeploy_check.py`) checks headers, leaks and projected traffic before any deploy.
 
@@ -53,8 +54,8 @@ files, and a scripted gate (`tools/predeploy_check.py`) checks headers, leaks an
 | p50 140 ms, p95 216 ms | Processing time per frame, live | About 6 frames a second; target 35 ms not met | `reports/lab/README.md` |
 | ICP RMSE 3.4 cm, fitness 0.985 | Fit of the live scan to the twin | A fit to our own twin, not accuracy | `reports/lab/README.md` |
 | 1,435 sweeps, 0 lost | 120 s lab recording on the cart | 11.98 Hz, IMU 251 Hz, a camera frame on every sweep | `reports/lab/README.md` |
-| 7,171 frames, 0 lost in 600 s | Pi-to-laptop stream, bench | Clocks within +/-0.9 ms | `docs/LAB_DAY.md` |
-| 381 to 240 ms p50 | Exact (same-output) speed-ups | Rehearsals on recorded data, not live (381 from a 30-minute run, 240 from a 10-minute run) | `reports/rehearsal/README.md` |
+| 7,171 frames, 0 lost in 600 s | Pi-to-laptop stream, bench | Clocks within +/-0.9 ms | `docs/history/lab_2026-11.md` |
+| 381 to 240 ms p50 | Exact (same-output) speed-ups | Rehearsals on recorded bench data, not live (381 from a 30-minute run, 240 from a 10-minute run) | `reports/rehearsal/README.md` |
 | 359 scans, 61,367 surface points | The lab twin | One stationary viewpoint; floor height from a tape | `reports/lab/README.md` |
 | 713 Python tests passed | Automated suite, 21 Nov 2026 | Plus 88 web unit tests and Playwright end-to-end with axe | `reports/test_suite/README.md` |
 

@@ -74,7 +74,7 @@ class ControlPlane:
             if action not in self.actions:raise ValueError('Action is unavailable in this session')
             payload=validate_payload(action,data.get('payload',{}))
             canonical=json.dumps(data,sort_keys=True,allow_nan=False)
-        except (ValueError,TypeError) as exc:return rejected(str(exc))
+        except (ValueError,TypeError,OverflowError) as exc:return rejected(str(exc))
         with self._lock:
             if request_id in self._requests:
                 saved,ack=self._requests[request_id]

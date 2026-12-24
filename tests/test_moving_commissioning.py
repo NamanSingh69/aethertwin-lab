@@ -186,3 +186,32 @@ def test_calibrated_independent_stations_can_share_capture_timestamps():
     assert twin.report['commissioning']['initial_velocity_source']=='known_zero_at_independent_station_starts'
     for frame in twin.prepared_frames:np.testing.assert_allclose(frame.lidar_origins,0,atol=1e-9)
     np.testing.assert_allclose(twin.poses[1][:3,3],[.7,0,1.4],atol=.015)
+
+
+def test_a_cart_moved_during_a_marked_gap_is_registered_from_the_scan_not_from_the_old_velocity():
+    """segment_start (ingestion/remote_source.py): the stream stopped for seconds, so no IMU covers what happened meanwhile."""
+    frames,_=moving_scans(count=4,velocity=.5,yaw_rate=0.);later=[]
+    # Capture resumes 9.6 s later, 0.35 m further on and 20 degrees turned, at rest.
+    world=static_surfaces();position=np.array([0,.55,1.4]);R=so3_exp([0,0,np.radians(20)])
+    for k in range(3):
+        start=10.+k*.1;xyz=(world-position)@R;points=np.c_[xyz,np.ones((len(world),3)),np.linspace(0,.1,len(world))]
+        imu=tuple(IMUSample(t,[0,0,0],[0,0,9.80665]) for t in np.linspace(start,start+.1,21))
+        later.append(replace(frames[0],frame_id=100+k,timestamp=start,lidar_points=points,imu_samples=imu,sweep_duration=.1,
+                             diagnostics={'pose_prior_valid':False,'segment_start':k==0}))
+    builder=StaticTwinBuilder(.12,poisson_depth=5).build([*frames,*later]);truth=np.eye(4);truth[:3,:3]=R;truth[:3,3]=position
+    for pose in builder.poses[4:]:
+        assert np.linalg.norm(pose[:3,3]-truth[:3,3])<.06 and np.degrees(np.arccos(np.clip((np.trace(pose[:3,:3].T@R)-1)/2,-1,1)))<2.
+    gaps=builder.report['commissioning']['capture_gaps'];assert len(gaps)==1 and gaps[0]['seconds']==pytest.approx(9.6,abs=.05)
+
+
+def test_the_step_across_a_marked_gap_is_reported_as_such_unless_no_cart_could_have_made_it():
+    from core.pipeline import trajectory_summary
+    def poses(*xs):
+        out=[]
+        for x in xs:p=np.eye(4);p[0,3]=x;out.append(p)
+        return out
+    gap=[{'scan':2,'frame_id':9,'seconds':3.}];summary=trajectory_summary(poses(0,.1,1.8,1.9),gaps=gap)
+    assert summary['suspect_jumps']==0 and summary['gap_steps']==[{'scan':2,'seconds':3.,'moved_m':pytest.approx(1.7)}]
+    assert 'WARNING' not in summary['message'] and '1.70 m during a 3.0 s capture gap' in summary['message'] and 'compare' in summary['message']
+    assert trajectory_summary(poses(0,.1,1.8,1.9))['suspect_jumps']==1  # the same step without a gap
+    assert trajectory_summary(poses(0,.1,9.,9.1),gaps=gap)['suspect_jumps']==1  # 8.9 m in 3 s

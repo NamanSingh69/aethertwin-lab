@@ -5,16 +5,57 @@ Use it for the transport evidence recordings (1- and 10-minute, stationary and m
 recording (replayable with ReplaySource) plus capture_report.json with the transport counters,
 the node identity and this host's environment. A recording that could not keep up is marked
 incomplete (recording_status.json) and the tool exits non-zero; frames are never invented.
+While it records it says on a timer, not per frame, when a stream has gone silent, when the cart turns too fast and, for
+--motion mobile, when to hold still. A stream that stops is waited out for --max-gap seconds and listed in the report.
 
     python tools/record_raw.py --output D:/aethertwin/rec/stationary_60s --duration 60 --motion stationary
     python tools/record_raw.py --output D:/aethertwin/rec/calib_targets --duration 300 --bringup
 """
 from __future__ import annotations
-import argparse,json,os,platform,sys,time
+import argparse,json,os,platform,sys,threading,time
 from datetime import datetime,timezone
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+
+
+class Coach:
+    """What the person pushing the cart needs to hear. Fed by the recording loop, read by a timer thread."""
+    SILENT_S=1.;REPEAT_S=2.
+    def __init__(self,motion,duration,hold=10.,turn_limit=60.):
+        self.mobile=motion=='mobile' and duration>=3*hold;self.duration=duration;self.hold=hold;self.turn_limit=turn_limit
+        self.phase=None;self.silent={};self.turn=0.;self.turn_said=-1e9;self.max_turn=0.;self.fast=self.sweeps=0
+    def frame(self,frame):
+        # The mean over a sweep: motor vibration averages out, a turn does not.
+        import numpy as np
+        if not len(frame.imu_samples):return
+        rate=float(np.degrees(np.linalg.norm(np.mean([s.gyro for s in frame.imu_samples],axis=0))))
+        self.sweeps+=1;self.fast+=rate>self.turn_limit;self.max_turn=max(self.max_turn,rate);self.turn=max(self.turn,rate)
+    def lines(self,elapsed,ages,link='streaming'):
+        from ingestion.remote_source import STREAM_NAMES
+        out=[]
+        if link!='streaming':
+            down=min((a for a in ages.values() if a is not None),default=None);ages={'link':down}
+        if self.mobile:
+            phase='hold' if elapsed<self.hold else 'go' if elapsed<self.duration-self.hold else 'end'
+            if phase!=self.phase:
+                self.phase=phase;out.append({'hold':f'HOLD STILL on the start mark for {self.hold:.0f} s',
+                    'go':'GO: slow walking pace, slow turns; stop for 2 s at every corner',
+                    'end':f'STOP and HOLD STILL for the last {self.hold:.0f} s (on the start mark if this is a loop)'}[phase])
+        for stream,age in ages.items():
+            if age is not None and age>self.SILENT_S:
+                if elapsed-self.silent.get(stream,-1e9)>=self.REPEAT_S:
+                    self.silent[stream]=elapsed;cable={'camera':'camera USB cable'}.get(stream,'L2 power and network cables')
+                    if stream=='link':out.append(f'\aLINK to the Pi lost for {age:.0f} s: STOP the cart and hold still; bring the laptop closer');continue
+                    out.append(f'\aNO {STREAM_NAMES[stream]} for {age:.0f} s: STOP the cart and hold still; if it lasts, check the {cable}')
+            elif stream!='link' and self.silent.pop(stream,None) is not None:out.append(f'{STREAM_NAMES[stream]} are back: hold still for 2 s, then go on')
+        if link=='streaming' and self.silent.pop('link',None) is not None:out.append('The link is back: hold still for 2 s, then go on')
+        turn,self.turn=self.turn,0.
+        if turn>self.turn_limit and elapsed-self.turn_said>=self.REPEAT_S:
+            self.turn_said=elapsed;out.append(f'\aTURN SLOWER: {turn:.0f} deg/s (limit {self.turn_limit:.0f})')
+        return out
+    def summary(self):
+        return {'turn_rate_limit_deg_s':self.turn_limit,'max_turn_rate_deg_s':self.max_turn,'sweeps_over_limit':int(self.fast),'sweeps':self.sweeps}
 
 
 def main(argv=None):
@@ -27,13 +68,16 @@ def main(argv=None):
     p.add_argument('--capture-host');p.add_argument('--allow-synthetic',action='store_true',help='Accept a --synthetic node (rehearsals only)')
     p.add_argument('--compression-level',type=int,help='Deflate level 0-9 (default: recording.compression_level, else 1)')
     p.add_argument('--status-seconds',type=float,default=5.)
+    p.add_argument('--max-gap',type=float,default=120.,help='Seconds to wait for a stream that stops while the link is up (0: give up after the usual retries)')
     args=p.parse_args(argv)
     from core.configuration import load_config
     from core.async_recording import AsyncRecorder
     from ingestion.live_source import open_live_source
     from ingestion.recorder_replayer import FrameRecorder
+    from ingestion.remote_source import STREAM_NAMES
     import numpy as np
     config=load_config(args.config);live=dict(config['live']);live['source']='remote'
+    live['capture_max_stream_gap_seconds']=args.max_gap
     if args.capture_host:live['capture_host']=args.capture_host
     if args.bringup:live['capture_bringup']=True
     if args.allow_synthetic:live['allow_synthetic_capture']=True
@@ -48,12 +92,16 @@ def main(argv=None):
     recorder=AsyncRecorder(FrameRecorder(args.output,chunk_size=options.get('chunk_frames',4),max_buffer_bytes=options.get('chunk_bytes',64*1024**2),
         max_disk_bytes=options.get('max_disk_bytes',16*1024**3),metadata=metadata,compression_level=level),
         max_frames=max(16,int(options.get('queued_frames',8))),max_bytes=max(256*1024**2,int(options.get('queued_bytes',64*1024**2))),required=True)
-    started=time.monotonic();last=started;frames=0;timeline=[];error=None;first_ts=last_ts=None
+    coach=Coach(args.motion,args.duration);done=threading.Event()
+    def speak():
+        while not done.wait(.5):
+            for line in coach.lines(time.monotonic()-started,source.client.stream_ages(),source.client.state):print('>>> '+line,flush=True)
+    started=last_frame=time.monotonic();source.end_at=started+args.duration+.5;speaker=threading.Thread(target=speak,name='push-coach',daemon=True);speaker.start();last=started;frames=0;timeline=[];error=None;first_ts=last_ts=None
     try:
         for frame in source:
             if not recorder.write(frame):error='recording could not keep up (see recording_status.json)';break
-            frames+=1;first_ts=frame.timestamp if first_ts is None else first_ts;last_ts=frame.timestamp
-            now=time.monotonic()
+            coach.frame(frame);frames+=1;first_ts=frame.timestamp if first_ts is None else first_ts;last_ts=frame.timestamp
+            now=last_frame=time.monotonic()
             if now-last>=args.status_seconds:
                 last=now;s=source.status()
                 row={'t':round(now-started,1),'frames':frames,'segment':s['segment'],'rates_hz':s['rates_hz'],
@@ -64,7 +112,12 @@ def main(argv=None):
             if now-started>=args.duration:break
     except BaseException as exc:error=f'{type(exc).__name__}: {exc}'
     finally:
-        status=source.status()
+        done.set();speaker.join(timeout=2);status=source.status();gaps=source.client.gap_report()
+        # The time limit also ends a recording whose data stopped: that is a failure, not a finished recording.
+        silent=', '.join(f"{STREAM_NAMES[g['stream']]} still silent after {g['seconds']:.0f} s" for g in gaps if g.get('open'))
+        if error is None and silent:error=f'recording ended with {silent}: its last part is missing'
+        elif error is None and not frames:error='no synchronized frame was recorded'
+        elif error is None and time.monotonic()-last_frame>1.5:error=f'nothing was recorded in the final {time.monotonic()-last_frame:.1f} s: its last part is missing'
         try:source.close()
         except BaseException as exc:error=error or f'close: {exc}'
         try:recorder.close()
@@ -75,12 +128,12 @@ def main(argv=None):
         'label':'real devices via the Pi capture node' if not (identity.get('devices') or {}).get('synthetic') else 'SYNTHETIC node (rehearsal), not a hardware result',
         'bringup_uncalibrated':args.bringup,'motion':args.motion,'duration_requested_s':args.duration,'elapsed_s':elapsed,
         'frames':frames,'frames_hz':frames/elapsed if elapsed else None,'sensor_time_span_s':None if first_ts is None else last_ts-first_ts,
-        'error':error,'recorder':recorder.status(),'transport':status,'timeline':timeline,
+        'error':error,'stream_gaps':gaps,'coach':coach.summary(),'recorder':recorder.status(),'transport':status,'timeline':timeline,
         'host':{'name':platform.node(),'platform':platform.platform(),'processor':platform.processor(),'cpu_count':os.cpu_count(),
                 'python':platform.python_version(),'numpy':np.__version__,'opencv':cv2.__version__},
         'compression_level':level}
     (args.output/'capture_report.json').write_text(json.dumps(report,indent=2,default=str),encoding='utf-8')
-    print(json.dumps({k:report[k] for k in ('label','frames','frames_hz','error')}|{'segments':status['segment'],'camera_missing':status['camera_missing'],
+    print(json.dumps({k:report[k] for k in ('label','frames','frames_hz','error')}|{'segments':status['segment'],'stream_gaps':[[g['stream'],round(g['seconds'],1)] for g in gaps],'camera_missing':status['camera_missing'],
         'cloud_missing':status['cloud_missing'],'imu_breaks':status['imu_sequence_breaks']},default=str))
     return 0 if error is None and report['recorder']['complete'] else 1
 

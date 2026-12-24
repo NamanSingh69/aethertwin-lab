@@ -15,7 +15,7 @@ retain their original source/checkpoint hashes as historical evidence.
 | CLI | Simulation, raw record/replay, reconstruction, Point-MAE, training, evaluation, calibration and HIL; live failures never substitute simulation; Windows/Ubuntu workflow reports |
 | Math/mapping | Stable SE(3), carried pointwise deskew, native/reference exact rays, collision-safe hashing, moving commissioning, map paging and unknown-space navigation |
 | Calibration | Actual six-DoF rank/conditioning, planar PnP, frame-correct covariance, atomic candidate/history; calibration_observability_verification.json |
-| Learned outputs | Canonical 24-epoch checkpoint, selected epoch 18; held-out mIoU 0.9851 vs 0.0971 majority baseline; dynamic flow EPE 0.02193m vs 0.03762m zero baseline; canonical_checkpoint.json |
+| Learned outputs | Canonical 24-epoch checkpoint, selected epoch 18; held-out mIoU 0.9851 vs 0.0971 majority baseline; dynamic flow EPE 0.02193m vs 0.03762m zero baseline (at acceptance; today's code gives 0.9832 and 0.0199m vs 0.0372m, `../artifacts/evaluation.json`); canonical_checkpoint.json |
 | Tracking/planning | CA/CV, crossings/occlusion/timing, uncertainty, SAT/GIoU, TTC, traffic, ground/3D A*, spline/MPPI, swept checks, empty-frame hold and no-path |
 | Private relay | Actual pipeline through verified TLS, exact arrays, applied controls, CSV, outage recording/recovery; ../artifacts/gateway_actual_pipeline/report.json |
 | Commissioning | Six isolated job kinds, active reference unchanged, ambiguity rejection, clean shutdown; ../artifacts/commissioning_actual_jobs_final/report.json |

@@ -163,8 +163,25 @@ test.describe("static showcase", () => {
   });
 });
 
+/** What the first view shows: enough lit points to be the scene, and no blank white canvas. */
+async function sceneLight(page: Page) {
+  const png = (await page.screenshot({ clip: { x: 0, y: 100, width: 1000, height: 200 } })).toString("base64");
+  return page.evaluate(async (data) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))])),
+      context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
+    const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data, total = pixels.length / 4;
+    let lit = 0, white = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i]! > 90) lit++;
+      if (pixels[i]! > 250 && pixels[i + 1]! > 250 && pixels[i + 2]! > 250) white++;
+    }
+    return { drawn: lit > 5000, white: white > total / 2 };
+  }, png);
+}
+
 test.describe("showcase landing page", () => {
-  // Reduced motion draws the plate once instead of animating it, which keeps these
+  // Reduced motion draws the finished scene once instead of animating it, which keeps these
   // tests deterministic beside the software-rendered studio tests.
   test.beforeEach(async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -177,7 +194,7 @@ test.describe("showcase landing page", () => {
       requests.push({ path: new URL(response.url()).pathname, bytes: body.length });
     });
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("A robotics lab, measured in 3D from a hand-pushed cart.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("A robotics lab, measured in 3D by a laser on a cart.");
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForLoadState("networkidle");
     const paths = requests.map((r) => r.path);
@@ -187,24 +204,85 @@ test.describe("showcase landing page", () => {
     expect(requests.reduce((sum, r) => sum + r.bytes, 0)).toBeLessThan(1_000_000);
   });
 
-  test("says what it is: recorded, with the plate's figures from the export metadata", async ({ page }) => {
+  test("says what it is: recorded, with the scene's figures from the export metadata", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByText("Recorded, not live.", { exact: false })).toBeVisible();
-    await expect(page.locator(".meta-row .flag")).toContainText("not live");
+    await expect(page.locator("#legend")).toContainText("Real LiDAR returns, 5 Nov 2026");
     await expect(page.locator("#read-points")).toHaveText(/^[\d,]+ of [\d,]+$/);
-    await expect(page.locator("#read-extent")).toHaveText(/^\d+\.\d × \d+\.\d × \d+\.\d m$/);
-    // The plate's canvas has been drawn on (not blank).
-    await expect
-      .poll(() =>
-        page.locator("#twin-canvas").evaluate((canvas: HTMLCanvasElement) => {
-          const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
-          let lit = 0;
-          for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) lit++;
-          return lit;
-        }),
-      )
-      .toBeGreaterThan(2000);
+    await expect(page.locator("#read-sweep")).toHaveText("1,435 of 1,435 sweeps");
+    await expect(page.locator("html")).toHaveClass(/lit/);
+    await expect.poll(() => sceneLight(page)).toMatchObject({ drawn: true, white: false });
     await expect(page.getByText("Not measured, not done")).toBeVisible();
+  });
+
+  test("reads in full with scripts off: text, one still picture, no dead controls", async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    await page.goto(`${baseURL}/`);
+    await expect(page.locator("img.still")).toBeVisible();
+    await expect(page.locator("#controls")).toBeHidden();
+    for (const title of ["It starts as one sweep.", "What it never saw stays unknown.", "Not measured, not done"])
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await context.close();
+  });
+
+  test("the explainer keeps its text with scripts off", async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto(`${baseURL}/explainer`);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("live 3D copy");
+    await expect(page.getByRole("heading", { name: "Not yet" })).toBeVisible();
+    await context.close();
+  });
+
+  test("a lost GPU context shows the still, and its return redraws a page at rest", async ({ page }) => {
+    // Reduced motion (beforeEach): nothing else asks for a frame after the context comes back.
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveClass(/lit/);
+    await page.evaluate(() => {
+      const gpu = document.querySelector<HTMLCanvasElement>("#scan")!.getContext("webgl2")!.getExtension("WEBGL_lose_context")!;
+      Object.assign(window, { gpu });
+      gpu.loseContext();
+    });
+    await expect(page.locator("img.still")).toBeVisible();
+    await expect(page.locator("#scan")).toBeHidden();
+    await expect.poll(() => sceneLight(page)).toMatchObject({ drawn: true, white: false });
+    await page.evaluate(() => (window as unknown as { gpu: WEBGL_lose_context }).gpu.restoreContext());
+    await expect(page.locator("img.still")).toHaveCount(0);
+    await expect(page.locator("#scan")).toBeVisible();
+    await expect.poll(() => sceneLight(page)).toMatchObject({ drawn: true, white: false });
+  });
+
+  test("beside the first sweep the transport counts that sweep, and labels stay on a 360 px screen", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveClass(/lit/);
+    await page.evaluate(() => window.scrollTo(0, document.querySelectorAll<HTMLElement>("#walk .step")[1]!.offsetTop + 260));
+    await expect(page.locator("#read-sweep")).toHaveText("5,045 of 5,045 returns");
+    await expect(page.locator("#time")).toBeHidden();
+    const tag = (await page.locator("#cart-tag").boundingBox())!;
+    expect(tag.x).toBeGreaterThanOrEqual(0);
+    expect(tag.x + tag.width).toBeLessThanOrEqual(360);
+  });
+
+  test("the recording can be paused, scrubbed and looked around from the keyboard", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/");
+    const sweep = page.locator("#read-sweep"), play = page.locator("#play");
+    await expect(play).toHaveText("Pause");
+    await expect(sweep).not.toHaveText(/^1 of/);
+    await play.click();
+    await expect(play).toHaveText("Play");
+    const held = await sweep.innerText();
+    await page.waitForTimeout(600);
+    await expect(sweep).toHaveText(held);
+    await page.getByRole("slider", { name: "Sweep of the recording" }).focus();
+    await page.keyboard.press("End");
+    await expect(sweep).toHaveText("1,435 of 1,435 sweeps");
+    await page.locator("#view").focus();
+    const before = await page.screenshot({ clip: { x: 0, y: 100, width: 800, height: 200 } });
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(async () => (await page.screenshot({ clip: { x: 0, y: 100, width: 800, height: 200 } })).equals(before)).toBe(false);
   });
 
   test("the primary action opens the recorded replay", async ({ page }) => {
@@ -225,11 +303,11 @@ test.describe("showcase landing page", () => {
   });
 
   for (const width of [375, 1440]) {
-    test(`navigation links are at least 44 px tall at ${width} px`, async ({ page }) => {
+    test(`links and controls are at least 44 px tall at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/");
       const small = await page
-        .locator(".topbar a, .colophon nav a, a.more, .btn")
+        .locator(".topbar a, .foot nav a, a.more, .btn, button, input")
         .evaluateAll((links) =>
           links
             .map((a) => ({ text: (a.textContent ?? "").trim().slice(0, 24), box: a.getBoundingClientRect() }))

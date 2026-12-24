@@ -33,7 +33,8 @@ export function sweep(speed: number, turn: number, corrected: boolean, beams = 3
 }
 
 // ---- Log-odds map (slam_and_twin/log_odds_octomap.py) ---------------------
-export const LOG_ODDS = { free: -0.4, hit: 0.85, min: -4, max: 4, decay: 0.96 };
+// The decay is the shipped setting, mapping.decay_rate in config/system_config.yaml (the class default is 0.96).
+export const LOG_ODDS = { free: -0.4, hit: 0.85, min: -4, max: 4, decay: 0.98 };
 
 /** Grid cells crossed by a ray (Amanatides-Woo traversal), excluding the end cell. */
 export function traverse(from: P2, to: P2): P2[] {

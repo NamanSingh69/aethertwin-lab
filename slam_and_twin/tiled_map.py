@@ -6,11 +6,54 @@ from pathlib import Path
 import json,sqlite3,sys,threading,zlib,struct,zipfile,io,math
 import numpy as np
 from itertools import chain
-from .log_odds_octomap import SparseMultiReturnVoxelMap,_DecayFactors
+from .log_odds_octomap import SparseMultiReturnVoxelMap,_DecayFactors,_packed_key
 
 
 class MapBudgetExceeded(RuntimeError):
     pass
+
+
+_CELL_LIST_BYTES=sys.getsizeof(list(map(float,(0.,0.,0.))))  # size of the lists update_many stores
+
+
+class _Page(dict):
+    """A resident tile whose cell values also live in the store's arrays. 'ahead': the arrays hold newer values than the
+    lists in 'data'; reading page['data'] brings the lists up to date first, so no reader can see an old value."""
+    __slots__=('slot','ahead','arrays')
+    def __init__(self,page,arrays,slot):super().__init__(page);self.arrays=arrays;self.slot=slot;self.ahead=False
+    def __getitem__(self,name):
+        if self.ahead and name=='data':self.arrays.write_lists(self)
+        return super().__getitem__(name)
+
+
+class _CellArrays:
+    """Dense copies of the three cell values of resident tiles, one slot of tile_size**3 rows per tile. At most LIMIT_BYTES,
+    beside the resident byte budget (which counts the Python pages, as before)."""
+    LIMIT_BYTES=32*1024**2
+    def __init__(self,tile_size):
+        self.size=tile_size;self.cells=tile_size**3;self.limit=self.LIMIT_BYTES//(26*self.cells);self.free=[];self.slots=0
+        self.values=np.empty((0,3));self.known=np.zeros(0,bool);self.resized=np.zeros(0,bool)  # resized: its list is not _CELL_LIST_BYTES long
+    def rows(self,slot,data):
+        local=np.fromiter(chain.from_iterable(data),np.int64,3*len(data)).reshape(-1,3)%self.size
+        return slot*self.cells+(local[:,0]*self.size+local[:,1])*self.size+local[:,2]
+    def attach(self,page):
+        """The page with a slot of its own, or None when the arrays are full."""
+        if not self.free:
+            if self.slots>=self.limit:return None
+            grown=min(self.limit,max(8,2*self.slots));extra=(grown-self.slots)*self.cells
+            self.values=np.concatenate([self.values,np.zeros((extra,3))]);self.known=np.concatenate([self.known,np.zeros(extra,bool)])
+            self.resized=np.concatenate([self.resized,np.zeros(extra,bool)]);self.free=list(range(grown-1,self.slots-1,-1));self.slots=grown
+        slot=self.free.pop();data=page['data'];here=slice(slot*self.cells,(slot+1)*self.cells);self.known[here]=False;self.resized[here]=False
+        if data:
+            rows=self.rows(slot,data);self.values[rows]=list(data.values());self.known[rows]=True
+            self.resized[rows]=[sys.getsizeof(value)!=_CELL_LIST_BYTES for value in data.values()]
+        return _Page(page,self,slot)
+    def write_lists(self,page):
+        page.ahead=False;data=page['data']
+        for value,row in zip(data.values(),self.values[self.rows(page.slot,data)].tolist()):value[:]=row  # same list, same size
+    def detach(self,page):
+        """Before the lists are changed or the page leaves the cache."""
+        if getattr(page,'slot',-1)>=0:page['data'];self.free.append(page.slot);page.slot=-1
 
 
 class DiskTileStore(MutableMapping):
@@ -29,7 +72,7 @@ class DiskTileStore(MutableMapping):
         if not 1<=self.tile_size<=64 or min(self.value_width,self.max_resident_tiles,self.max_resident_bytes,self.max_disk_bytes,self.sqlite_cache_bytes)<1:
             raise ValueError('Invalid tile/cache/disk budget')
         self.lock=threading.RLock();self.cache=OrderedDict();self.resident_bytes=0;self.peak_resident_bytes=0;self.evictions=0;self.closed=False
-        self.page_reads=0;self.page_writes=0;self.streamed_reads=0
+        self.page_reads=0;self.page_writes=0;self.streamed_reads=0;self.arrays=_CellArrays(self.tile_size)
         database=self.path/'tiles.sqlite'
         self.conn=sqlite3.connect(database.as_uri()+'?mode=ro' if readonly else database,uri=readonly,check_same_thread=False)
         self.conn.execute(f'PRAGMA cache_size=-{max(1,self.sqlite_cache_bytes//1024)}')
@@ -84,7 +127,7 @@ class DiskTileStore(MutableMapping):
         while len(self.cache)>self.max_resident_tiles or self.resident_bytes>self.max_resident_bytes:
             candidate=next((key for key in self.cache if key!=exclude),None)
             if candidate is None:raise MapBudgetExceeded('One tile exceeds resident byte budget; reduce tile_size or increase cache budget')
-            page=self.cache[candidate];self._write(candidate,page);self.resident_bytes-=page['bytes'];del self.cache[candidate];self.evictions+=1
+            page=self.cache[candidate];self._write(candidate,page);self.arrays.detach(page);self.resident_bytes-=page['bytes'];del self.cache[candidate];self.evictions+=1
         self.peak_resident_bytes=max(self.peak_resident_bytes,self.resident_bytes)
 
     def _read_arrays(self,tile):
@@ -139,8 +182,67 @@ class DiskTileStore(MutableMapping):
                 selected=order[start:end];yield tuple(map(int,tiles[selected[0]])),selected
         return coords,groups()
 
+    def _resident_rows(self,coords,attach=False):
+        """(tiles in visiting order, group of every key, its row in the cell arrays), or None unless every tile the int64
+        keys touch is resident and in the arrays (attach: put resident tiles there)."""
+        tiles=coords//self.tile_size;packed=_packed_key(tiles)
+        if packed is None or packed[1][0]*packed[1][1]*packed[1][2]>1<<20:return None
+        lo,span,key=packed;count=span[0]*span[1]*span[2];present=np.flatnonzero(np.bincount(key,minlength=count))
+        names=list(zip((present//(span[1]*span[2])+lo[0]).tolist(),(present//span[2]%span[1]+lo[1]).tolist(),(present%span[2]+lo[2]).tolist()))
+        for tile in names:
+            page=self.cache.get(tile)
+            if page is None:return None
+            if getattr(page,'slot',-1)<0:
+                page=self.arrays.attach(page) if attach else None
+                if page is None:return None
+                self.cache[tile]=page  # the same place in the LRU order
+        group=np.zeros(count,np.int64);group[present]=np.arange(len(present));group=group[key];local=coords-tiles*self.tile_size
+        slots=np.array([self.cache[tile].slot for tile in names],np.int64)
+        return names,group,slots[group]*self.arrays.cells+(local[:,0]*self.tile_size+local[:,1])*self.tile_size+local[:,2]
+
+    def apply_evidence(self,coords,boundary,increments,penetrations,rate,t,minimum,maximum,free_order):
+        """The evidence rule of DiskBackedVoxelMap._apply_evidence for unique cells (free before boundary, then hits) on
+        arrays, when no tile has to be loaded or evicted. False, with nothing changed, when update_many must do it.
+        free_order: the free cells in the order update_many would get them; a new cell keeps its place in the tile file."""
+        if self.readonly or self.closed or self.value_width!=3 or not math.isfinite(t):return False
+        with self.lock:
+            found=self._resident_rows(coords,attach=True)
+            if found is None:return False
+            names,group,rows=found;arrays=self.arrays;known=arrays.known[rows];old=arrays.values[rows];previous=np.zeros(len(rows))
+            stamps,which=np.unique(old[known,2],return_inverse=True)  # one power per frame time, the scalar expression of _DecayFactors
+            previous[known]=old[known,0]*np.array([rate**(max(0.,t-stamp)/.1) for stamp in stamps.tolist()])[which]
+            new=np.zeros((len(rows),3));new[:,2]=t;free=previous[:boundary]-.4;hit=previous[boundary:]+increments
+            new[:boundary,0]=np.where(free>minimum,free,minimum);new[boundary:,0]=np.where(hit<maximum,hit,maximum)
+            new[boundary:,1]=np.where(known[boundary:],.7*old[boundary:,1]+.3*penetrations,penetrations)
+            if not np.isfinite(new).all():return False
+            fresh=np.flatnonzero(~known);resized=np.flatnonzero(arrays.resized[rows]&known);pages=[self.cache[tile] for tile in names]
+            data=[dict.__getitem__(page,'data') for page in pages];getsizeof=sys.getsizeof;touched=group[fresh].tolist()
+            # More than this step can add: a resized dict is at most ~4 times larger, a cell under 1000 bytes.
+            if self.resident_bytes+1000*(len(fresh)+len(resized))+4*sum(getsizeof(data[g]) for g in set(touched))>self.max_resident_bytes:return False
+            for tile,page in zip(names,pages):self.cache.move_to_end(tile);page['dirty']=True
+            def grow(page,size):page['bytes']+=size;self.resident_bytes+=size
+            for i in resized.tolist():
+                cells=data[group[i]];key=tuple(coords[i].tolist());value=list(map(float,cells[key]));grow(pages[group[i]],getsizeof(value)-getsizeof(cells[key]));cells[key]=value
+            arrays.resized[rows]=False
+            added=[(tuple(key),g,value) for key,g,value in zip(coords[fresh].tolist(),touched,new[fresh].tolist())]
+            split=int(np.searchsorted(fresh,boundary))
+            if split>len(set(touched[:split])):  # two new free cells in one tile: their order is that of the caller's set
+                place={entry[0]:entry for entry in added[:split]};added=[place[key] for key in free_order() if key in place]+added[split:]
+            for key,g,value in added:
+                cells=data[g];value=list(map(float,value));before=getsizeof(cells);cells[key]=value;self.count+=1
+                grow(pages[g],getsizeof(cells)-before+self._item_bytes(key,value))
+            arrays.values[rows]=new;arrays.known[rows]=True
+            for page in pages:page.ahead=True
+            self.peak_resident_bytes=max(self.peak_resident_bytes,self.resident_bytes);return True
+
     def get_many(self,keys):
         """One bounded page visit per tile, restoring caller row order."""
+        if self.arrays.slots and isinstance(keys,np.ndarray) and keys.dtype==np.int64 and keys.ndim==2 and keys.shape[1]==3 and len(keys):
+            with self.lock:
+                found=self._resident_rows(keys)
+                if found is not None:
+                    for tile in found[0]:self.cache.move_to_end(tile)
+                    known=self.arrays.known[found[2]];return np.where(known[:,None],self.arrays.values[found[2]],0.),known
         coords,groups=self._groups(keys);values=np.zeros((len(coords),self.value_width),float);known=np.zeros(len(coords),bool)
         with self.lock:
             for tile,selected in groups:
@@ -174,7 +276,7 @@ class DiskTileStore(MutableMapping):
         cache=self.cache;max_tiles=self.max_resident_tiles;max_bytes=self.max_resident_bytes
         with self.lock:
             for tile,selected in groups:
-                page=self._page(tile);data=page['data']
+                page=self._page(tile);self.arrays.detach(page);data=page['data']
                 # Python-int indices and key tuples from one tolist() per tile (equal to the old int()/map(int) values).
                 for index,row in zip(selected.tolist(),coords[selected].tolist()):
                     key=tuple(row);old=data.get(key)
@@ -199,7 +301,7 @@ class DiskTileStore(MutableMapping):
         value=np.asarray(value,dtype=float)
         if value.shape!=(self.value_width,) or not np.isfinite(value).all():raise ValueError('Invalid tile value width or non-finite data')
         with self.lock:
-            key=self._coordinate(key);tile=self._tile(key);page=self._page(tile);data=page['data'];before=sys.getsizeof(data)
+            key=self._coordinate(key);tile=self._tile(key);page=self._page(tile);self.arrays.detach(page);data=page['data'];before=sys.getsizeof(data)
             old=data.get(key);new=value.tolist();data[key]=new
             delta=sys.getsizeof(data)-before+self._replaced_bytes(key,new,old)
             page['bytes']+=delta;self.resident_bytes+=delta;page['dirty']=True
@@ -210,6 +312,7 @@ class DiskTileStore(MutableMapping):
         if self.readonly:raise TypeError('Tile store is read-only')
         with self.lock:
             key=self._coordinate(key);tile=self._tile(key);page=self._page(tile);data=page['data'];before=sys.getsizeof(data);old=data.pop(key)
+            if getattr(page,'slot',-1)>=0:self.arrays.known[self.arrays.rows(page.slot,[key])]=False
             delta=sys.getsizeof(data)-before-self._item_bytes(key,old);page['bytes']+=delta;self.resident_bytes+=delta;page['dirty']=True;self.count-=1
 
     def __len__(self):return self.count
@@ -240,7 +343,11 @@ class DiskTileStore(MutableMapping):
         """One tile's keys and values as new arrays, from its resident page or its stored payload."""
         with self.lock:
             if tile in self.cache:
-                self.cache.move_to_end(tile);data=self.cache[tile]['data']
+                self.cache.move_to_end(tile);page=self.cache[tile]
+                if getattr(page,'slot',-1)>=0:
+                    data=dict.__getitem__(page,'data')
+                    return np.array(list(data),np.int64).reshape(-1,3),self.arrays.values[self.arrays.rows(page.slot,data)]
+                data=page['data']
                 return np.array(list(data),np.int64).reshape(-1,3),np.array(list(data.values()),float).reshape(-1,self.value_width)
             coords,values=self._read_arrays(tile);self.streamed_reads+=1
             return coords.copy(),values.copy()
@@ -263,19 +370,20 @@ class DiskTileStore(MutableMapping):
         return bounds
 
     def statistics(self):
-        return {'cells':len(self),'resident_tiles':len(self.cache),'resident_cells':sum(len(page['data']) for page in self.cache.values()),
+        return {'cells':len(self),'resident_tiles':len(self.cache),'resident_cells':sum(len(dict.__getitem__(page,'data')) for page in self.cache.values()),
             'resident_bytes':self.resident_bytes,'peak_resident_bytes':self.peak_resident_bytes,
             'evictions':self.evictions,'max_resident_tiles':self.max_resident_tiles,'max_resident_bytes':self.max_resident_bytes,
             'page_reads':self.page_reads,'page_writes':self.page_writes,'streamed_reads':self.streamed_reads,
             'max_disk_bytes':self.max_disk_bytes,'sqlite_cache_bytes':self.sqlite_cache_bytes,
             'tile_codec_max_uncompressed_bytes':self.tile_size**3*(24+8*self.value_width),
+            'cell_array_bytes':26*self.arrays.slots*self.arrays.cells,
             'tile_query_lookup_max_bytes':self.tile_size**3*np.dtype(np.int32).itemsize,
             'database_bytes':(self.path/'tiles.sqlite').stat().st_size}
 
     def close(self):
         if not self.closed:
             try:self.flush()
-            finally:self.conn.close();self.closed=True;self.cache.clear();self.resident_bytes=0
+            finally:self.conn.close();self.closed=True;self.cache.clear();self.resident_bytes=0;self.arrays=_CellArrays(self.tile_size)
 
 
 class DiskBackedVoxelMap(SparseMultiReturnVoxelMap):
@@ -317,6 +425,17 @@ class DiskBackedVoxelMap(SparseMultiReturnVoxelMap):
             return [min(maximum,previous+hits[key]),perm,t]
         # An int64 (N,3) array instead of a tuple list: _groups converts the same coordinates either way.
         self.cells.update_many(np.fromiter(chain.from_iterable(keys),np.int64,3*len(keys)).reshape(-1,3),apply)
+
+    def _apply_arrays(self,traversed,unique,solid,permeability):
+        # A subclass with its own evidence rule keeps it.
+        if type(self)._apply_evidence is not DiskBackedVoxelMap._apply_evidence or not len(traversed) or not len(unique):return False
+        packed=_packed_key(np.concatenate([traversed,unique]))
+        if packed is None:return False
+        rays,hits=np.split(packed[2],[len(traversed)])  # both sorted: the rows are unique and in lexicographic order
+        free=traversed[hits[np.minimum(np.searchsorted(hits,rays),len(hits)-1)]!=rays]
+        def free_order():return set(map(tuple,traversed.tolist())).difference(dict.fromkeys(map(tuple,unique.tolist())))
+        return self.cells.apply_evidence(np.concatenate([free,unique]),len(free),np.where(solid,.85,.25),permeability,self.decay_rate,
+            self.timestamp,self.minimum,self.maximum,free_order)
 
     def _observed_values(self,unique):
         stored,known=self.cells.get_many(unique)

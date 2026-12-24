@@ -10,6 +10,8 @@ let one host take over the other's replay node, and a pattern-based kill ended t
 - a fresh random key per run, so no other service can authenticate to this run's node;
 - free ephemeral ports and a new run folder every time (never reused or overwritten);
 - it stops only the process trees it started, by PID, never by command-line pattern;
+- the run's key file is created owner-only (POSIX modes; Windows keeps the folder's ACL) and removed when the run ends;
+  run.json and summary.json name the inputs by file name only, without user paths;
 - it writes monitor.jsonl as it goes and summary.json at the end itself, so the result survives the caller.
 """
 from __future__ import annotations
@@ -132,13 +134,13 @@ def main(argv=None):
     p.add_argument('--out-root',type=Path,default=Path(os.environ.get('USERPROFILE',str(Path.home())))/'aethertwin_rehearsals')
     a=p.parse_args(argv)
     run_dir=a.out_root/f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}";run_dir.mkdir(parents=True,exist_ok=False)
-    acquire_lock(run_dir);started=[]
+    acquire_lock(run_dir);started=[];key=run_dir/'loopback.key'
     try:
-        key=run_dir/'loopback.key';key.write_text(secrets.token_hex(32)+'\n',encoding='ascii')
+        with os.fdopen(os.open(key,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w',encoding='ascii') as f:f.write(secrets.token_hex(32)+'\n')
         node_port,service_port=free_port(),free_port();config=write_config(run_dir,a.base_config,a.calibration,key,node_port,a.parked)
         meta={'kind':'live_replay_rehearsal','label':'REHEARSAL: recorded data replayed over the real transport on loopback; NOT live hardware, NOT a lab result',
               'commit':subprocess.run(['git','rev-parse','--short','HEAD'],capture_output=True,text=True,cwd=ROOT).stdout.strip(),
-              'recording':str(a.recording),'twin':str(a.twin),'calibration':str(a.calibration) if a.calibration else 'none (LiDAR-only, bring-up)','duration_s':a.duration,'device':a.device,'parked':a.parked,
+              'recording':a.recording.resolve().name,'twin':a.twin.resolve().name,'calibration':a.calibration.resolve().name if a.calibration else 'none (LiDAR-only, bring-up)','duration_s':a.duration,'device':a.device,'parked':a.parked,
               'node_port':node_port,'service_port':service_port,'started_utc':datetime.now(timezone.utc).isoformat()}
         (run_dir/'run.json').write_text(json.dumps(meta,indent=2),encoding='utf-8');print(json.dumps(meta),flush=True)
         node=subprocess.Popen([a.node_python,str(ROOT/'tools/replay_capture_node.py'),'--recording',str(a.recording),'--key-file',str(key),
@@ -170,7 +172,8 @@ def main(argv=None):
         return 0 if summary.get('verdict','').startswith('ran the full') else 1
     finally:
         for pid in reversed(started):stop_tree(pid)
-        release_lock()
+        try:key.unlink(missing_ok=True)
+        finally:release_lock()
 
 
 if __name__=='__main__':raise SystemExit(main())

@@ -85,3 +85,50 @@ def test_dropped_frames_warn(tmp_path):
     assert code==1 and not [c for c in checks.values() if c['status']=='FAIL']
     assert checks['transport losses']['status']=='WARN' and checks['transport losses']['value']['cloud_missing']==2
     assert checks['sweep ids']['value']['missing_ids']==2 and checks['sweep start gaps']['value']['holes_gt_50ms']==1
+
+
+def test_a_look_alike_place_far_down_the_path_is_not_the_start(tmp_path):
+    """5 Nov 2026: the end of a 4.4 m push matched the start at 0.38 m, although every step in between said otherwise."""
+    from types import SimpleNamespace
+    agree=recording_qa.end_agrees_with_path
+    assert not agree(offset=.38,net=4.447,path=7.1) and agree(offset=.05,net=.4,path=12.) and agree(offset=1.,net=1.05,path=1.1)
+    assert agree(offset=None,net=4.,path=7.) is None and agree(offset=.3,net=None,path=None) is None
+
+
+def test_a_marked_gap_is_a_warning_with_its_length_and_an_unmarked_hole_still_fails(tmp_path):
+    from dataclasses import replace
+    from ingestion.recorder_replayer import ReplaySource
+    for marked in (True,False):
+        source=ReplaySource(write_recording(tmp_path/f'whole_{marked}'));out=tmp_path/f'gap_{marked}'
+        with FrameRecorder(out,chunk_size=16,compression_level=1) as recorder:
+            for f in source:
+                if 60<=f.frame_id<84:continue
+                recorder.write(replace(f,diagnostics={**f.diagnostics,'segment_start':marked and f.frame_id==84}))
+        source.close();_,checks,_=run(out,'stationary',tmp_path);value=checks['sweep start gaps']
+        assert value['status']==('WARN' if marked else 'FAIL')
+        if marked:assert value['value']['marked_gaps_s']==[pytest.approx(2.,abs=.01)]
+
+
+def test_no_start_end_fit_and_a_long_way_apart_is_not_the_same_place():
+    same=recording_qa.same_place
+    assert not same(score=.8,offset=None,net=4.4,path=7.,overlap=.7,max_offset=.75) and same(score=.8,offset=None,net=.3,path=7.,overlap=.7,max_offset=.75)
+    assert same(score=.8,offset=.2,net=.5,path=7.,overlap=.7,max_offset=.75) and not same(score=.8,offset=.2,net=4.4,path=7.,overlap=.7,max_offset=.75)
+    assert same(score=.8,offset=.2,net=None,path=None,overlap=.7,max_offset=.75) and not same(score=None,offset=.2,net=.1,path=1.,overlap=.7,max_offset=.75)
+
+
+def test_the_four_hole_board_is_not_failed_for_having_no_checkerboard(tmp_path):
+    recording=write_recording(tmp_path/'board');out=tmp_path/'board.json'
+    recording_qa.main([str(recording),'--purpose','calibration','--target','holes','--json',str(out)])
+    checks={c['check']:c for c in json.loads(out.read_text(encoding='utf-8'))['checks']}
+    assert 'checkerboard holds' not in checks
+    assert checks['board poses']['status']=='WARN' and 'calibrate_rig.py' in checks['board poses']['hint']
+
+
+def test_a_lidar_only_commissioning_scan_is_not_failed_for_the_bring_up_node(tmp_path):
+    recording=write_recording(tmp_path/'push',moving=True,seed=1);out=tmp_path/'push.json'
+    def calibrated_node(*extra):
+        recording_qa.main([str(recording),'--purpose','commissioning','--json',str(out),*extra])
+        return {c['check']:c for c in json.loads(out.read_text(encoding='utf-8'))['checks']}['calibrated node']
+    assert calibrated_node()['status']=='FAIL'
+    accepted=calibrated_node('--lidar-only')
+    assert accepted['status']=='WARN' and 'LiDAR-only' in accepted['hint']

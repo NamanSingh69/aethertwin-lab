@@ -6,20 +6,22 @@ capture node** over SSH through the laptop's Windows Mobile Hotspot; the Pi carr
 LiDAR L2** (on its Ethernet) and an **Orbbec Gemini 336L** (on USB 2), and an **ESP32-S3** status
 board sits on the laptop's USB. The rig is a hand-pushed cart. You have no memory of earlier sessions.
 
-The step list, with what is done, is `docs/LAB_DAY.md`; the human follows `docs/HARDWARE_SETUP.md`.
-A ready-to-paste opening prompt is at the end of `docs/LAB_DAY.md`.
+The runbook for the next session at the rig is `docs/LAB_DAY.md`: steps, commands, gates and fallbacks. Where
+another document disagrees with it, the runbook wins. `docs/HARDWARE_SETUP.md` covers parts, power, wiring and
+building the calibration board. A ready opening prompt: "Read CLAUDE.md, NEXT_AGENT.md and docs/LAB_DAY.md, then take
+me through the runbook from step 1."
 
 ---
 
 ## 1. Read first, in this order
 
 1. `CLAUDE.md`: layout, commands, gotchas, conventions (short; re-read after compaction).
-2. This file, then `docs/LAB_DAY.md` (current topology, done steps, remaining steps with commands).
+2. This file, then `docs/LAB_DAY.md` (the runbook).
 3. `reports/hardware/pi/README.md` and `reports/hardware/halo/README.md`: what was measured.
 4. `docs/RASPBERRY_PI_WINDOWS.md`: Pi setup, raw-sensor transport, Wi-Fi hotspot mode.
 5. `docs/PHYSICAL_COMMISSIONING.md` and `docs/HARDWARE_SETUP.md`.
 6. `docs/REVIEW_AND_ROADMAP.md` for the software backlog; `hardware_halo/README.md`,
-   `native/README.md` when you reach those parts. `HANDOFF.md` is history, not your task list.
+   `native/README.md` when you reach those parts. `docs/history/HANDOFF.md` is history, not your task list.
 
 ## 2. Non-negotiable conventions
 
@@ -41,43 +43,24 @@ A ready-to-paste opening prompt is at the end of `docs/LAB_DAY.md`.
 - **Ask before anything physical or hard to reverse:** flashing the ESP32 (the human says "flash"
   and names the port), editing `/boot/firmware/config.txt`, changing network adapters or firewall
   rules, writing to an SD card, erasing devices, exposing any port beyond the private network.
-- **Access:** SSH with `~/.ssh/aethertwin_ed25519` only, via `deployment/lab/lab_sync.sh` with
-  `PI=labpi@<lease>`. Never type, store or ask for passwords.
+- **Access:** SSH with `~/.ssh/aethertwin_ed25519` only, via `tools/rig.py` (and `deployment/lab/lab_sync.sh` with
+  `PI=labpi@<lease>` for copying secrets). Never type, store or ask for passwords.
 - **Lean context:** pipe noisy output through `tail`, use `--reporter=line`, keep a local untracked
   `PROGRESS.md` (in `.git/info/exclude`) with done / doing / next and measured numbers.
 
-## 3. Current state (2026-11-04)
+## 3. State
 
-Done, with evidence in `reports/hardware/`:
-
-- Pi 5 set up (Debian 13 Raspberry Pi OS, Python 3.13.5, user `labpi`, capture venv, native
-  L2 binding, chrony) with `deployment/lab/pi_bootstrap.sh`.
-- L2 through the node's driver. Vendor SDK quirks handled in code: `closeUDP()` segfaults (not
-  called), stopping rotation costs ~22 s (left spinning), the first cloud is stale (rejected), and
-  the device clock runs at 0.503x real time (`L2DeviceClock` fits it). Real time: ~12 sweeps/s of
-  ~84 ms, ~5190 points each, IMU ~251 Hz.
-- Gemini 336L over USB 2 at 640x400 and 30 fps, after the USB current fix
-  (`usb_max_current_enable=1`).
-- First Pi-to-laptop stream, **Wi-Fi**, parked, bring-up mode (no calibration): 60 s, 716
-  synchronised frames, zero loss, 5.17 MB/s, clock error bound 4.9 ms.
-- ESP32-S3 flashed with the native-USB build (`esp32s3-usb`, COM8); serial link test passed.
-
-Not done: rigid mount on the cart, self-mask, IMU bias, the 600 s and moving recordings,
-calibration (at 640x400), commissioning, LEDs (no ring yet), the wired transport, the 30-minute run,
-and the hash lock for `deployment/capture_node/requirements-pi.txt`. Open questions: the
-accelerometer reads ~10.48 m/s² at rest (bias not characterised); the LiDAR's view of a monitor face
-as a calibration board has not been tried.
+What has been measured is in `reports/hardware/`, `reports/lab/README.md` (5 November: a LiDAR-only, 15-minute live
+run; no calibration; the push failed its check) and `docs/history/lab_2026-11.md`. Not done on the rig: camera-LiDAR
+calibration, a commissioning push that passes, the 30-minute run, LEDs, the wired link. `hardware_verified` is false.
 
 ## 4. Next tasks
 
 1. **Baseline check** before changing code: `tools/repository_manifest.py --check`, pytest, and in
    `web/` `npm test` and `npm run build` with a clean `git status` (commands in `CLAUDE.md`). Report
    the counts.
-2. **Hardware steps** in `docs/LAB_DAY.md` "Remaining steps", in order: mount, self-mask, 600 s
-   stationary + IMU bias, moving recordings, calibration with the monitor, commissioning by pushing
-   the cart, LEDs when a ring exists, 30-minute run, wired transport if a switch and adapter exist.
-   At each step give the human numbered physical instructions, wait for the result, verify on the
-   device, record the evidence, and update `docs/LAB_DAY.md` "Done".
+2. **Hardware steps:** follow `docs/LAB_DAY.md`. At each step give the human numbered physical instructions, wait for
+   the result, verify on the device and record the evidence under `reports/`.
 3. **Laptop GPU measurements**, labelled as laptop results (no A2000 exists in this setup):
    `main.py --mode sim --device cuda --headless --max-frames 30` versus `--device cpu` (per-stage
    p50/p95 from `benchmark.json`); `perception.compile: true` (parity-gated, see

@@ -13,13 +13,10 @@ Use it for two things:
 - **Labelled fallback** if the LCD returns too weakly to the L2 and the board calibration fails. Any figure or
   claim built on this estimate must say it is targetless and unmeasured.
 
-## Lab-day command
+## Running it
 
-Run it on the parked self-mask recording, or on any 30-60 s recording with the cart still and people out of view:
-
-    .venv\Scripts\python.exe tools/targetless_extrinsics.py %USERPROFILE%/aethertwin_rec/self_mask_parked ^
-        --initial-guess <fwd>,<left>,<up> --compare config/calibration_extrinsics_640x400.json ^
-        --output reports/targetless_calibration/self_mask_parked.json
+The lab-day commands are in the runbook [`LAB_DAY.md`](LAB_DAY.md) (step 4 on the parked recording, step 5 with
+`--compare` against the board or monitor result).
 
 - `--initial-guess` is the camera's optical centre in the LiDAR frame, measured with a tape (x forward, y left,
   z up, metres). It can also be a JSON file that holds `T_lidar_camera`.

@@ -7,9 +7,11 @@ import struct
 import time
 import uuid
 from dataclasses import dataclass
+from functools import cached_property
 import numpy as np
 
-from visualization.websocket_broadcaster import frame_message, _json_value
+from slam_and_twin.log_odds_octomap import _unique_voxels
+from visualization.websocket_broadcaster import frame_fields, _json_value
 
 PREFIX=struct.Struct('<4sHHI')
 MAX_PACKET=16*1024*1024
@@ -20,8 +22,12 @@ SHAPES={'voxels.keys':2,'voxels.centers':2,'voxels.colors':2,'voxels.flow':2,'vo
         'traffic_heatmap.values':2,'path':2,'gemini_inlay':2}
 
 
-def encode_packet(metadata,sections):
-    """Section buffers are little-endian and eight-byte aligned."""
+def _dumps(value):return json.dumps(_json_value(value),allow_nan=False,separators=(',',':'))
+
+
+def encode_packet(metadata,sections,scene_json=None):
+    """Section buffers are little-endian and eight-byte aligned. scene_json: the scene already as JSON text, written
+    as the last metadata entry (a keyframe and a delta of one snapshot share it)."""
     header=dict(metadata);directory=[];parts=[];offset=0
     if set(sections)-SHAPES.keys():raise ValueError('Unknown binary section')
     for name,value in sections.items():
@@ -36,8 +42,9 @@ def encode_packet(metadata,sections):
         data=array.tobytes()
         directory.append({'name':name,'dtype':kind,'shape':list(array.shape),'offset':offset,'length':len(data)})
         parts.append(data);offset+=len(data)
-    header['protocol_version']=2;header['sections']=directory
-    data=json.dumps(_json_value(header),allow_nan=False,separators=(',',':')).encode('utf-8')
+    tail={'protocol_version':2,'sections':directory}
+    if scene_json is None:data=_dumps({**header,**tail}).encode('utf-8')
+    else:data=(_dumps(header)[:-1]+',"scene":'+scene_json+','+_dumps(tail)[1:]).encode('utf-8')
     if len(data)>MAX_HEADER:raise ValueError('Scene header exceeds limit')
     start=PREFIX.size+len(data);padding=(-start)%8
     if start+padding+offset>MAX_PACKET:raise ValueError('Scene packet exceeds limit')
@@ -95,17 +102,30 @@ class EncodedScene:
     sequence:int
     keyframe:bytes
     incremental:bytes
-    scene:dict
+    source:object  # the scene, or a function that builds it
+    @cached_property
+    def scene(self):
+        """The snapshot as JSON values for the state endpoints: built when first asked for, not on every frame."""
+        return self.source() if callable(self.source) else self.source
+
+
+def _match_previous(previous,keys):
+    """Row of each key in the previous keys (-1: new) and a mask of the previous keys that are gone. Keys are unique."""
+    n=len(previous);inverse=_unique_voxels(np.concatenate([previous,keys]).astype(np.int64))[1].reshape(-1)
+    size=len(inverse);row=np.full(size,-1,np.int64);row[inverse[:n]]=np.arange(n);kept=np.zeros(size,bool);kept[inverse[n:]]=True
+    return row[inverse[n:]],~kept[inverse[:n]]
 
 
 class SceneEncoder:
     def __init__(self,voxel_size=.18,max_voxels=20000,keyframe_interval=30):
         if voxel_size<=0 or min(max_voxels,keyframe_interval)<1:raise ValueError('Invalid scene limits')
         self.voxel_size=float(voxel_size);self.max_voxels=int(max_voxels);self.keyframe_interval=int(keyframe_interval)
-        self.sequence=0;self.previous={};self.stream_id=uuid.uuid4().hex;self.previous_identity=None
+        self.sequence=0;self.previous=None;self.stream_id=uuid.uuid4().hex;self.previous_identity=None
 
     def encode(self,state):
-        full_scene=frame_message(state,max_voxels=self.max_voxels)
+        # This thread shares the interpreter lock with the frame loop: arrays stay arrays here, never one Python object
+        # per value (tests/test_scene_encoder_exact.py holds the packets to the bytes of the former per-value code).
+        full_scene=frame_fields(state,max_voxels=self.max_voxels)
         scene=dict(full_scene)
         for name in ('voxels','floor_risk','traffic_heatmap'):scene[name]=dict(full_scene[name])
         sections={}
@@ -118,7 +138,7 @@ class SceneEncoder:
                 array=np.asarray(value,dtype=np.float32)
                 if section!='traffic_heatmap':array=array.reshape(shape)
                 sections[f'{section}.{name}']=array
-        sections['path']=np.asarray(scene.pop('path') or [],dtype=np.float64).reshape(-1,3)
+        path=scene.pop('path');sections['path']=np.asarray([] if path is None else path,dtype=np.float64).reshape(-1,3)
         inlay=state.gemini_inlay_points
         if inlay is not None:
             stride=max(1,int(np.ceil(len(inlay)/5000)))
@@ -127,28 +147,28 @@ class SceneEncoder:
         centers=sections['voxels.centers'];raw_keys=np.floor(centers.astype(float)/self.voxel_size)
         if np.any(np.abs(raw_keys)>np.iinfo(np.int32).max):raise ValueError('Voxel key overflow')
         keys=raw_keys.astype(np.int32)
-        _,selection=np.unique(keys,axis=0,return_index=True);selection.sort();keys=keys[selection]
+        *_,order,starts=_unique_voxels(keys.astype(np.int64));selection=np.sort(order[starts]);keys=keys[selection]
         for name in ('centers','colors','flow'):sections['voxels.'+name]=sections['voxels.'+name][selection]
         sections['voxels.keys']=keys;scene['voxels']['voxel_size']=self.voxel_size
         # Inspector payloads are deliberately bounded independently of algorithms.
         scene['track_source_count']=len(scene['tracks']);scene['tracks']=scene['tracks'][:256]
         self.sequence+=1
         metadata={'kind':'keyframe','sequence':self.sequence,'base_sequence':None,'stream_id':self.stream_id,
-                  'sent_at_unix':time.time(),'scene':scene}
-        keyframe=encode_packet(metadata,sections)
-        current={tuple(key):(sections['voxels.centers'][i].tobytes()+sections['voxels.colors'][i].tobytes()+
-                             sections['voxels.flow'][i].tobytes()) for i,key in enumerate(keys)}
+                  'sent_at_unix':time.time()}
+        scene_json=_dumps(scene);keyframe=encode_packet(metadata,sections,scene_json)
+        current=keys,np.concatenate([sections['voxels.'+name] for name in ('centers','colors','flow')],axis=1).view(np.uint32)
         identity=(state.lab_id,state.rig_id,state.map_revision,state.calibration_id,state.source_mode)
         force=self.previous_identity!=identity or (self.sequence-1)%self.keyframe_interval==0
         if force:incremental=keyframe
         else:
-            selected=np.array([i for i,key in enumerate(keys) if self.previous.get(tuple(key))!=current[tuple(key)]],dtype=np.int64)
+            old_keys,old_bits=self.previous;row,gone=_match_previous(old_keys,keys)
+            selected=np.flatnonzero((row<0)|(old_bits[row]!=current[1]).any(1)) if len(old_keys) else np.arange(len(keys))
             delta=dict(sections)
             for name in ('keys','centers','colors','flow'):delta['voxels.'+name]=sections['voxels.'+name][selected]
-            delta['voxels.deleted']=np.asarray([key for key in self.previous if key not in current],np.int32).reshape(-1,3)
-            incremental=encode_packet({**metadata,'kind':'delta','base_sequence':self.sequence-1},delta)
+            delta['voxels.deleted']=old_keys[gone]
+            incremental=encode_packet({**metadata,'kind':'delta','base_sequence':self.sequence-1},delta,scene_json)
         self.previous=current;self.previous_identity=identity
-        return EncodedScene(self.sequence,keyframe,incremental,full_scene)
+        return EncodedScene(self.sequence,keyframe,incremental,lambda:_json_value(full_scene))
 
 
 class SceneAccumulator:

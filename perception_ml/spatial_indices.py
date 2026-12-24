@@ -4,10 +4,14 @@ No pairwise cloud matrix is allocated. One current KD-tree serves local and
 multiscale queries, one sampled-center tree serves propagation, and an optional
 previous-frame tree serves temporal correlation in the common world frame.
 """
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 import numpy as np
 import torch
 from scipy.spatial import cKDTree
+
+
+SIDE_THREAD_MIN=800  # points; measured: no gain at 512, 1.5 to 3 ms from 1,000 on
 
 
 class SpatialIndexPack(NamedTuple):
@@ -40,7 +44,22 @@ def build_spatial_index_pack(coords,neighbors=16,temporal_neighbors=12,previous_
     def query(support,points,k):
         _,idx=support.query(points,k=min(k,support.n),workers=1)
         return np.asarray(idx,dtype=np.int64).reshape(len(points),-1)
-    local=query(tree,xyz,neighbors)
+    previous=None if previous_coords is None else _xyz(previous_coords)
+    temporal=np.empty((n,0),np.int64);parts=None
+    if previous is not None and len(previous):
+        def search():return query(cKDTree(previous),xyz,temporal_neighbors)
+        if n<SIDE_THREAD_MIN:temporal=search()
+        else:
+            # The search in the previous frame depends on nothing below and cKDTree releases the interpreter lock.
+            with ThreadPoolExecutor(1,thread_name_prefix='temporal-index') as side:
+                job=side.submit(search);parts=_current_frame(xyz,tree,query,neighbors,fps_cap);temporal=job.result()
+    if parts is None:parts=_current_frame(xyz,tree,query,neighbors,fps_cap)
+    return SpatialIndexPack(*(tensor(value) for value in (*parts[:5],temporal,parts[5])))
+
+
+def _current_frame(xyz,tree,query,neighbors,fps_cap):
+    """stage1, fps, scale_small, scale_large, propagation, eigen of one frame."""
+    n=len(xyz);local=query(tree,xyz,neighbors)
     count=min(fps_cap,max(1,n//4));distance=np.full(n,np.inf);ids=[];current=0
     # Farthest-point sampling with preallocated buffers: (dx*dx+dy*dy)+dz*dz is the row sum np.sum(axis=1) takes over
     # three columns, in the same order and dtype, so distances and picks are bit-identical (C35).
@@ -53,8 +72,4 @@ def build_spatial_index_pack(coords,neighbors=16,temporal_neighbors=12,previous_
     large=query(tree,centers,2*neighbors)
     propagation=query(cKDTree(centers),xyz,3)
     eigen=local if neighbors==16 else query(tree,xyz,16)
-    temporal=np.empty((n,0),np.int64)
-    if previous_coords is not None:
-        previous=_xyz(previous_coords)
-        if len(previous):temporal=query(cKDTree(previous),xyz,temporal_neighbors)
-    return SpatialIndexPack(tensor(local),tensor(ids),tensor(local[ids]),tensor(large),tensor(propagation),tensor(temporal),tensor(eigen))
+    return local,ids,local[ids],large,propagation,eigen

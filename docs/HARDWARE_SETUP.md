@@ -1,8 +1,8 @@
 # Hardware setup guide (for the person at the bench)
 
-This guide is for the human building and handling the physical rig. The agent continues the
-software side following `docs/LAB_DAY.md` (the step list, with what is done) and `NEXT_AGENT.md`.
-Commands are in `docs/RASPBERRY_PI_WINDOWS.md`; the procedure is `docs/PHYSICAL_COMMISSIONING.md`.
+This guide is for the human building and handling the physical rig: parts, wiring, power and the calibration board.
+**The order of work at the rig, with commands, gates and fallbacks, is the runbook [`LAB_DAY.md`](LAB_DAY.md);** this
+guide does not repeat it. Commands for setting up the Pi are in `docs/RASPBERRY_PI_WINDOWS.md`; the procedure is `docs/PHYSICAL_COMMISSIONING.md`.
 
 Device bring-up has happened; what was measured is in
 [`reports/hardware/pi/README.md`](../reports/hardware/pi/README.md) and
@@ -23,27 +23,16 @@ recording what you observe (photos, serials, measured numbers) so the agent can 
 | 24-pixel WS2812B ring (GRB), 5 V supply ≥ 2 A, 74AHCT125 level shifter, 330–470 Ω resistor, 1000 µF capacitor | Halo LEDs | **Not yet obtained/wired** |
 | Hand-pushed robot cart (2WD chassis) | Carries the L2, the camera and the Pi | Its Arduino Uno + L298N stay off, batteries removed, never connected to AetherTwin |
 | Floor power strip | L2 adapter and Pi supply | Cords trail from the cart |
-| Desktop monitor + Portronics USB-C hub (HDMI) | Calibration target (`tools/screen_checkerboard.html`) | Driven from the laptop |
+| Four-hole calibration board (foam board, printed markers) | Calibration target | Section 7b; **not yet built** |
+| Desktop monitor + Portronics USB-C hub (HDMI) | Fallback calibration target (`tools/screen_checkerboard.html`) | Driven from the laptop |
 | Rigid plate/bracket, M3/M4 hardware, thread-locker | Holds the L2 and camera in a fixed relative pose | Calibration is valid only while nothing moves |
 | Tape measure | Mount offsets, monitor size, room dimensions for the accuracy check | |
 | Optional: unmanaged gigabit switch + USB-Ethernet adapter for the laptop (RTL8153 / AX88179) + Cat6 | Wired transport | Use **if available**; not done yet |
 
 ## 1. Mount the sensors on the cart (before calibration)
 
-1. Fix the L2 and the camera to **one rigid plate**, both facing forward, the camera's view inside the
-   LiDAR's. Bolt the plate to the cart. Use thread-locker; no tape, hot glue or adjustable clamps on the
-   sensor-to-plate joints. If either sensor moves later, calibration is void.
-2. Put the L2 high on the cart so as little of the cart as possible is in its view. Whatever it does
-   see (frame, wheels, cables) is measured once and masked (`LAB_DAY.md` step 2).
-3. Mark forward (+X) on the plate with an arrow. The halo's pixel 0 points along it, pixel 6 to the
-   left (+Y), pixel 12 backwards, pixel 18 to the right.
-4. Fix the Pi with its cooler free to breathe; strain-relieve the L2 Ethernet, the camera USB cable and
-   both power cords at the cart so a tug on a trailing cord never reaches a sensor. Lay cords flat and
-   behind the cart; their length limits how far the cart can go.
-5. Keep heavy parts low and push slowly; the motors are never used.
-6. Tape-measure for the agent: LiDAR height above the floor; the cart's outer length, width and height;
-   the LiDAR's offset from the footprint centre; the camera lens relative to the LiDAR (forward / left /
-   up, cm). Photograph the mount from three sides with a ruler in frame.
+Runbook step 2. The rule behind it: the camera and the L2 must be rigid to each other from calibration to the last
+recording; any knock voids the calibration.
 
 ## 2. Network and USB (as built)
 
@@ -55,8 +44,8 @@ recording what you observe (photos, serials, measured numbers) so the agent can 
 
 - The L2 link came up at 100 Mb/s full duplex with no ping loss.
 - The laptop's Mobile Hotspot (5 GHz if offered) carries everything from the Pi; Wi-Fi power save is
-  off on the Pi's hotspot connection. A new DHCP lease changes the Pi's address; read it on the
-  hotspot settings page.
+  off on the Pi's hotspot connection. A new DHCP lease changes the Pi's address; `tools/rig.py find` or the
+  hotspot settings page gives it.
 - The camera has only a USB 2 cable: it runs at 480M and offers 640x400 at 30 fps for depth and
   colour (full 1280x800 depth is 5 fps only). The Wi-Fi budget needs 640x400 anyway.
 - **Wired, if a switch and adapter are available:** L2, Pi and the laptop's USB-Ethernet adapter on the
@@ -97,6 +86,8 @@ The board has two USB-C ports and the firmware has a build for each
 | labelled UART (CH343 bridge) | COM7 | `esp32s3` | Opening the port does not reset the board |
 | native USB | COM8 | `esp32s3-usb` (**currently flashed**) | Opening the port resets the board (about 1 s "disconnected") |
 
+To use the ring, set `hardware_halo: {enabled: true, port: COM8}`. No reflash is needed unless the firmware changes.
+
 The older ESP32 DevKit V1 build (`--board esp32`) is still there for that board. Flashing needs your
 explicit "flash" and the port name.
 
@@ -115,37 +106,74 @@ data, and never run the ring at full white from USB power. Then you watch each c
 blue = disconnected, magenta = source watchdog, amber = stale, teal / yellow / orange / red = fresh
 severities by distance (3 / 2 / 1 m). The halo is advisory only; it stops nothing.
 
-## 7. Calibration with the monitor (needs you)
+## 7. Camera-LiDAR calibration
 
-The target is the desktop monitor showing [`tools/screen_checkerboard.html`](../tools/screen_checkerboard.html),
-an offline page that draws 8 x 6 squares (7 x 5 inner corners) centred on the monitor's whole front
-face, because the LiDAR sees the face, not just the picture. Step by step in `docs/LAB_DAY.md` step 5:
+Runbook step 5: the four-hole board (7b) first, the monitor as the fallback.
 
-1. Monitor on the laptop through the hub's HDMI; Windows scaling 100 %, browser zoom 100 %.
-2. Tape-measure the lit picture area and each side of the frame in mm, enter them, **Show target**,
-   check "across 7 squares" with the tape, then send the agent the **Copy numbers for Claude** line.
-3. Keep the face 0.3 m or more from walls. While the agent records, make 12–20 holds of ~3 s
-   (push the cart and swivel or tilt the monitor: near and far, left and right, high and low, tilted
-   up to ~45°), keeping the whole monitor in the camera image. Keep 3–5 holds for held-out scoring
-   (the tool sets aside every fourth hold).
+### 7b. The four-hole board (synthetic evidence only)
 
-## 8. Commissioning scan (needs you)
+A flat board with four round holes and four ArUco markers, after FAST-Calib. The camera finds the markers, the LiDAR
+finds the holes. **It has only ever run on simulated data: no board has been built and neither sensor has seen one.**
 
-`docs/PHYSICAL_COMMISSIONING.md` steps 5–8, `docs/LAB_DAY.md` step 6:
+**Make it**
 
-1. Clear people from the area. Push the cart slowly (about 0.3 m/s) around it with overlap, past
-   benches and clutter, back to the start. Avoid pointing at windows and mirrors for long.
-2. Measure 5–10 real distances (wall to wall, bench length, door width); they are the independent
-   accuracy check.
-3. Park the cart where the live run will watch from; choose real start/goal points and protected
-   zones with the agent (the simulator's are not valid for your room).
-4. Walk through, push a chair or trolley, place a box: the agent records these for the tracking checks.
+1. Matte, stiff, flat foam board 1000 x 800 mm, light-coloured (white), 5-10 mm thick. Glossy or black boards are a
+   bad idea: the LiDAR may get no return.
+2. `.venv\Scripts\python.exe tools/calibration_board.py --output reports/lab_jan27/calibration_board_A4.pdf`; print all six pages at
+   "Actual size" (no fit-to-page) and check the 100 mm bar on each with a ruler.
+3. Holes: radius 100 mm, centres at x +/-200, y +/-150 mm from the board centre (400 apart across, 300 down). Use the
+   template page four times, or compass-cut. Cut cleanly; nothing may hang into a hole.
+4. Markers: cut each on its dashed 170 mm square and glue it flat, "TOP" up, centre at x +/-415, y +/-315 mm: id 0
+   top-left, 1 top-right, 2 bottom-right, 3 bottom-left, seen from the printed face. The layout page shows it.
+   (The lab's 3D printer is not needed; it could print a hole-edge guide, but none is designed.)
+5. Measure what you built (from the board centre: x = distance from the left edge minus half the width, y = distance
+   from the top edge minus half the height) and write anything that differs to a JSON file, millimetres:
+   `{"holes_mm": [[-200,-150],[200,-150],[200,150],[-200,150]], "hole_radius_mm": 100,
+   "markers_mm": [[-415,-315],[415,-315],[415,315],[-415,315]], "marker_size_mm": 150}` (every key optional).
+
+**Check the marker-to-hole spacing** (the one fault the tool cannot see). The camera only sees the markers and the
+LiDAR only sees the holes, so if all four markers sit off by the same amount relative to the holes (or your JSON says so
+wrongly), everything still fits perfectly and the calibration is off by about that amount. In the simulation a 5 mm
+common offset gave 8.5 mm error, 15 mm gave 10-16 mm, with the held-out pixel error unchanged. So, with a ruler,
+measure from each marker's centre to the centre of the hole nearest it: all four must be **271 mm** (215 mm across,
+165 mm down), within 2 mm, or go into the JSON file as measured. A single marker 15 mm or more out of place, swapped
+ids, a mirrored layout or a hole radius 20 mm wrong are refused by the tool. A single marker out of place is judged by
+how consistently it disagrees over the poses, so blur or dim light do not count against a good board: in the simulation
+15 mm was refused in 69 of 72 sessions, 10 mm in 60, 5 mm in 17 (under 1 cm of error), and a correct board in 3. The
+refusal names a marker, direction and size, but the camera often cannot tell which marker moved (right in about 6 of 10
+cases): measure all four. Using the board upside down does no harm.
+
+**After a session**, compare the printed `camera in LiDAR frame` x, y, z with a tape measurement from the LiDAR centre to
+the camera lens. A tape is good to about 1 cm, so this catches errors of 2 cm and more, not smaller ones; agreement with
+a monitor calibration is the better second opinion.
+
+**Use it:** runbook step 5 (poses, hold time, commands, gate). Placement figures that step relies on:
+
+- The board stands on a box, stool or chair with the whole board **above the LiDAR** (the upright L2 sees nothing below
+  its own height), with a wall or other surface **0.3 to about 1.5 m behind** it: returns seen through a hole are how
+  the tool knows the hole is open. Open doorways, black cloth or windows behind a hole, or objects touching the back,
+  reject the pose.
+- **Distance** (camera to board centre), computed from the 640x400 intrinsics for a level camera within 7 cm of the
+  LiDAR's height (about 9 cm off the floor, the old mount); the near limit is where the top markers leave the image:
+
+  | support under the board | square-on | turned 35 degrees | far limit |
+  |---|---|---|---|
+  | 45 cm chair seat | 1.7-1.9 m (1.5-1.8 m tilted 15 degrees) | 2.0-2.2 m | 3 m |
+  | low box, board bottom level with the LiDAR | 1.2-1.4 m | 1.4-1.7 m | 3 m |
+
+  A low box (10-20 cm) is the better support. A camera tilted up moves the near limit closer. The 3 m limit is the
+  simulated marker size in pixels, not a measured one.
+
+Unknown until tried: the L2's real hole-edge behaviour (stray "mixed" returns), its range bias on black marker squares
+against white board, and whether the returns are dense enough at 3 m.
+
+## 8. Commissioning scan
+
+Runbook steps 6 and 7 (background: `docs/PHYSICAL_COMMISSIONING.md` steps 5-8).
 
 ## 9. 30-minute live run
 
-Leave the parked cart alone for 30 minutes while people move normally; keep the laptop on mains with
-sleep off. The agent records latency, memory, drops, render times and temperatures and reports them
-as a Wi-Fi result for these exact devices.
+Runbook steps 8, 10 and 11.
 
 ## Safety and honesty rules
 

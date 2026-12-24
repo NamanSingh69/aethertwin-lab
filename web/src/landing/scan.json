@@ -1,0 +1,52 @@
+{
+  "note": "a subset of the returns of one parked recording, in recorded order; LiDAR only, one viewpoint, nothing smoothed or filled in",
+  "recorded": "2026-11-05",
+  "shown": 135468,
+  "returns": 7392388,
+  "sweeps": 1435,
+  "seconds": 119.7,
+  "first_sweep": 5045,
+  "first_sweep_returns": 5099,
+  "left_out_moving": 125,
+  "units": {
+    "azimuth_deg": 0.1,
+    "elevation_deg": 0.05,
+    "range_m": 0.01,
+    "intensity_max": 31
+  },
+  "sensor_height_m": 0.09,
+  "rotation": [
+    [
+      0.877556,
+      0.476926,
+      -0.049375
+    ],
+    [
+      -0.476748,
+      0.878893,
+      0.016082
+    ],
+    [
+      0.051065,
+      0.009427,
+      0.998651
+    ]
+  ],
+  "grid": {
+    "shape": [
+      70,
+      72,
+      16
+    ],
+    "cell_m": 0.25,
+    "origin": [
+      -8.75,
+      -3.5,
+      -0.3265
+    ],
+    "slice": 2,
+    "slice_known": 1717,
+    "slice_occupied": 319,
+    "slice_cells": 5040
+  }
+}

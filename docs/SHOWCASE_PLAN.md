@@ -7,8 +7,8 @@ Evidence for every number: [`reports/lab/README.md`](../reports/lab/README.md) (
 1. **The rig**: the cart with the Unitree L2 (upright) and the Gemini 336L, the Pi 5 on board, motors off. Point at
    the parts as you explain the pipeline.
 2. **Laptop, the studio** (Chrome, hardware acceleration on). Pick the tier that works and say which one it is:
-   - **Live** (rig powered, Pi on the hotspot): `.venv-gpu\Scripts\python.exe -m command_center --mode live --config config\profiles\hotspot.yaml --twin %USERPROFILE%\aethertwin_twin_static --capture-host 192.168.137.37 --device cuda --parked --lidar-only --duration 1800 --open-browser --port 8090`
-     (port 8080 is blocked by Windows on this laptop). Say "live, LiDAR-only". Visitors walk in front of the cart and
+   - **Live** (rig powered, Pi on the hotspot): the step 10 command in [`LAB_DAY.md`](LAB_DAY.md) (LiDAR-only form unless
+     a calibration was accepted; it uses port 8090). Say "live", or "live, LiDAR-only". Visitors walk in front of the cart and
      appear as tracked entities.
    - **Recorded replay** (no rig): `.venv\Scripts\python.exe tools\rehearse_live.py --recording %USERPROFILE%\aethertwin_rec\self_mask_parked --twin %USERPROFILE%\aethertwin_twin_static --parked --device cuda --duration 1800 --open-browser`.
      Say "recorded real data from our rig, replayed; not live". The recording has nobody walking, so no tracks.

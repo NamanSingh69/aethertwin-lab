@@ -12,6 +12,9 @@ export const SHORTCUTS: Array<{ keys: string[]; action: string }> = [
   { keys: ["Q"], action: "Cycle render quality" },
   { keys: ["R"], action: "Open or close route planning" },
   { keys: ["E"], action: "Open or close session events" },
+  { keys: ["D"], action: "Open or close what changed between two scans" },
+  { keys: ["G"], action: "Start or leave the guided tour (lab replay only)" },
+  { keys: ["←", "→"], action: "Previous or next step of the tour" },
   { keys: ["Esc"], action: "Cancel picking or close the top panel" },
   { keys: ["?"], action: "Show keyboard shortcuts" },
 ];
@@ -20,7 +23,7 @@ function typing(target: EventTarget | null) {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable ||
-      target.closest("input, select, textarea, [contenteditable]") !== null)
+      target.closest("input:not([type=file]), select, textarea, [contenteditable]") !== null)
   );
 }
 
@@ -51,7 +54,7 @@ export function useKeyboardShortcuts(
       if (
         event.key === " " &&
         event.target instanceof HTMLElement &&
-        event.target.closest("button, a[href], summary, [role='button'], [role='switch']")
+        event.target.closest("button, a[href], summary, input[type=file], [role='button'], [role='switch']")
       )
         return;
       if (ref.current(event.key, event)) event.preventDefault();

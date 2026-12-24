@@ -31,7 +31,7 @@ interview question. Check the role line against what you personally did before u
 |---|---|
 | 15 min live, 5,510 frames, p50 140 ms | `reports/lab/README.md` (LiDAR-only run, 5 Nov 2026) |
 | 381 to 240 ms (37%) | `reports/rehearsal/README.md` (rehearsals on recorded data) |
-| 7,171 frames, 0 lost, 600 s | `docs/LAB_DAY.md` (bench stream) |
+| 7,171 frames, 0 lost, 600 s | `docs/history/lab_2026-11.md` (bench stream) |
 | 30K+ lines Python | 30,736 non-blank lines in tracked `.py` files, counted 21 Nov 2026 |
 | 700+ tests | 713 Python tests passed on 21 Nov 2026 (`reports/test_suite/README.md`) |
 

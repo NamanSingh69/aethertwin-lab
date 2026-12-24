@@ -199,10 +199,14 @@ def board_rectangle(board,u,v,board_size,args):
     return corners,quality
 
 
-def detect_holds(recording,args):
-    """Still board poses in the recording: (holds, K, distortion, image_size, intrinsics_source)."""
+def detect_holds(recording,args,pose_of=None):
+    """Still board poses in the recording: (holds, K, distortion, image_size, intrinsics_source).
+
+    `pose_of(rgb,K,dist)` finds another target (tools/extract_hole_targets.py); the default is the checkerboard.
+    """
     from ingestion.recorder_replayer import ReplaySource
-    pattern=(args.cols,args.rows);holds=[];current=None;K=dist=None;image_size=None;intrinsics_source=None
+    if pose_of is None:pose_of=lambda image,K,dist:board_pose(image,K,dist,(args.cols,args.rows),args.square)
+    holds=[];current=None;K=dist=None;image_size=None;intrinsics_source=None
     if args.intrinsics:
         data=json.loads(Path(args.intrinsics).read_text());K=np.asarray(data['K'],float);dist=np.asarray(data.get('distortion',[0]*5),float)
         intrinsics_source=str(args.intrinsics)
@@ -216,7 +220,7 @@ def detect_holds(recording,args):
                 K=np.asarray(validation['K'],float);dist=np.asarray(validation.get('distortion',[0]*5),float)
                 intrinsics_source='SDK factory intrinsics recorded in the frame diagnostics'
             image_size=[int(frame.rgb.shape[1]),int(frame.rgb.shape[0])]
-            pose=board_pose(frame.rgb,K,dist,pattern,args.square)
+            pose=pose_of(frame.rgb,K,dist)
             if pose is None or pose[2]>args.max_reprojection_px:
                 current=None;continue
             if current is not None and same_hold(current['poses'][0],pose,args.hold_mm,args.hold_deg):
@@ -236,7 +240,7 @@ def build_targets(holds,K,dist,image_size,args,guess,*,validation_holds=None,int
     import cv2
     rng=np.random.default_rng(args.seed);pattern=(args.cols,args.rows)
     W,H=args.board_size;outer=np.array([[-W/2,-H/2,0],[W/2,-H/2,0],[W/2,H/2,0],[-W/2,H/2,0]],float)
-    accepted=[];report=[]
+    accepted=[];report=[];holds=merge_split_holds(holds,args)
     for index,hold in enumerate(holds):
         rvecs=np.array([p[0] for p in hold['poses']]);tvecs=np.array([p[1] for p in hold['poses']])
         rvec=np.median(rvecs,axis=0);tvec=np.median(tvecs,axis=0)
@@ -245,13 +249,14 @@ def build_targets(holds,K,dist,image_size,args,guess,*,validation_holds=None,int
         predicted=(guess[:3,:3]@camera_corners.T).T+guess[:3,3]
         corners,quality=lidar_corners(np.vstack(hold['clouds']).astype(float),predicted,args.board_size,args,rng)
         entry={'hold':index,'first_frame':hold['first_frame'],'frames':len(hold['poses']),'camera_distance_m':float(np.linalg.norm(tvec)),
-               'pnp_rms_px':float(np.median([p[2] for p in hold['poses']])),**quality}
+               'pnp_rms_px':float(np.median([p[2] for p in hold['poses']])),'board_R':rotation(rvec).tolist(),'board_t_m':tvec.tolist(),**quality}
         inside=bool(np.all((image>=0)&(image<=np.asarray(image_size)-1)))
         ok=corners is not None and inside and extent_problem(quality,args) is None
         if corners is not None and not inside:entry['reason']='a board corner is outside the image'
         elif corners is not None and not ok:entry['reason']='LiDAR board extent disagrees with the declared board size'
         entry['accepted']=bool(ok);report.append(entry)
         if ok:accepted.append((index,corners,image))
+    count_each_pose_once(report,args);accepted=[a for a in accepted if report[a[0]]['accepted']]
     if validation_holds is None:
         validation_holds={a[0] for i,a in enumerate(accepted) if args.holdout_every and (i+1)%args.holdout_every==0}
     validation=[a for a in accepted if a[0] in validation_holds];training=[a for a in accepted if a[0] not in validation_holds]
@@ -269,6 +274,51 @@ def build_targets(holds,K,dist,image_size,args,guess,*,validation_holds=None,int
     return arrays,summary
 
 
+def pose_spread(rotations,centres):
+    """How much board poses differ, in their weaker direction: (normals, deg RMS; positions, m RMS).
+
+    Rotations and centres are board poses in the camera frame. Each number is the RMS scatter along the second
+    principal direction, so positions along one line score near zero. Normals of boards turned about one axis only
+    do not score zero: they lie on an arc, whose bow is the second direction (about 3 deg for turns spread evenly
+    over +/-35 deg, 1 deg over +/-20 deg), so the normals limit alone does not prove two turning axes.
+    """
+    def second(values):
+        if len(values)<3:return 0.
+        return float(np.linalg.svd(values-values.mean(0),compute_uv=False)[1]/np.sqrt(len(values)))
+    normals=np.array([np.asarray(R,float)[:,2] for R in rotations])
+    return float(np.degrees(second(normals))),second(np.asarray(centres,float))
+
+
+def turn_deg(A,B):return float(np.degrees(np.arccos(np.clip((np.trace(A.T@B)-1)/2,-1,1))))
+
+
+def merge_split_holds(holds,args):
+    """Join holds of one still placement (e.g. split by a frame whose target was not found): their median poses
+    agree within --hold-mm / --hold-deg of the group's first, the same test that keeps frames in one hold."""
+    merged=[];median=lambda h:(np.median([p[0] for p in h['poses']],axis=0),np.median([p[1] for p in h['poses']],axis=0))
+    for hold in holds:
+        for group in merged:
+            if same_hold(median(group['first']),median(hold),args.hold_mm,args.hold_deg):
+                group['poses']=group['poses']+hold['poses'];group['clouds']=group['clouds']+hold['clouds'];break
+        else:merged.append({**hold,'first':hold})
+    return merged
+
+
+def count_each_pose_once(report,args):
+    """Of the accepted holds showing one board pose, keep the longest; the others add no new view of the extrinsic.
+
+    "One pose" is board centres within --same-pose-m and orientations within --same-pose-deg: about ten times the
+    pose noise of repeated synthetic photos, and far less than a deliberate move. This also keeps every held-out
+    pose distinct from the fitted ones.
+    """
+    kept=[]
+    for entry in sorted((e for e in report if e['accepted']),key=lambda e:(-e['frames'],e['hold'])):
+        twin=next((k for k in kept if np.linalg.norm(np.subtract(entry['board_t_m'],k['board_t_m']))<=args.same_pose_m
+                   and turn_deg(np.array(entry['board_R']),np.array(k['board_R']))<=args.same_pose_deg),None)
+        if twin is None:kept.append(entry)
+        else:entry['accepted']=False;entry['reason']=f"same board pose as hold {twin['hold']}: move the board (and turn it) before the next hold"
+
+
 def extract(recording,args):
     """(arrays, summary) with the --initial-guess; SystemExit when fewer than two holds are usable."""
     holds,K,dist,image_size,source=detect_holds(recording,args)
@@ -283,11 +333,11 @@ def parser():
     return add_target_arguments(p)
 
 
-def add_target_arguments(p):
-    """Board, hold and LiDAR-fit options (shared with tools/calibrate_rig.py)."""
-    p.add_argument('--cols',type=int,required=True,help='Inner corners per row');p.add_argument('--rows',type=int,required=True,help='Inner corners per column')
-    p.add_argument('--square',type=float,required=True,help='Square size, metres')
-    p.add_argument('--board-size',type=float,nargs=2,required=True,metavar=('WIDTH','HEIGHT'),help='Physical board, metres (pattern centred on it)')
+def add_target_arguments(p,checkerboard=True):
+    """Board, hold and LiDAR-fit options (shared with tools/calibrate_rig.py); `checkerboard` requires its sizes."""
+    p.add_argument('--cols',type=int,required=checkerboard,help='Inner corners per row');p.add_argument('--rows',type=int,required=checkerboard,help='Inner corners per column')
+    p.add_argument('--square',type=float,required=checkerboard,help='Square size, metres')
+    p.add_argument('--board-size',type=float,nargs=2,required=checkerboard,metavar=('WIDTH','HEIGHT'),help='Physical board, metres (pattern centred on it)')
     p.add_argument('--initial-guess',help="Camera origin in the LiDAR frame 'tx,ty,tz' (metres, from the mount) or a JSON with T_lidar_camera")
     p.add_argument('--intrinsics',type=Path,help='JSON with K/distortion instead of the recorded factory intrinsics')
     p.add_argument('--hold-mm',type=float,default=8.);p.add_argument('--hold-deg',type=float,default=.8);p.add_argument('--min-hold-frames',type=int,default=8)
@@ -301,6 +351,8 @@ def add_target_arguments(p):
     p.add_argument('--max-planes',type=int,default=3,help='Board-like planes tried in turn (clutter behind the board can hold more points)')
     p.add_argument('--edge-margin',type=float,default=.02,help='Points this far outside the best board-sized window still count for the edges, metres')
     p.add_argument('--min-window-fraction',type=float,default=.8,help="Share of a plane cluster's points that must fit the board-sized window")
+    p.add_argument('--same-pose-m',type=float,default=.1,help='Holds whose board centres and orientations agree this closely are one pose')
+    p.add_argument('--same-pose-deg',type=float,default=5.)
     p.add_argument('--min-cell',type=float,default=.02);p.add_argument('--max-cell',type=float,default=.06,help='In-plane cluster grid limits, metres')
     return p
 

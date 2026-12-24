@@ -1,0 +1,17 @@
+{"m": "rko-lio", "voxel_size": 0.15, "merge": 1, "ok": 9, "lost": 0, "good": 9, "max_m": [0.014, 0.02], "final_m": [0.006, 0.013], "max_deg": [0.54, 0.62], "ms": 13.3}
+{"m": "rko-lio", "voxel_size": 0.15, "merge": 4, "ok": 9, "lost": 0, "good": 3, "max_m": [0.028, 0.328], "final_m": [0.005, 0.008], "max_deg": [2.61, 15.81], "ms": 10.7}
+{"m": "rko-lio", "voxel_size": 0.25, "merge": 1, "ok": 9, "lost": 0, "good": 9, "max_m": [0.027, 0.04], "final_m": [0.014, 0.024], "max_deg": [0.55, 0.81], "ms": 14.7}
+{"m": "rko-lio", "voxel_size": 0.25, "merge": 4, "ok": 9, "lost": 0, "good": 3, "max_m": [0.039, 0.341], "final_m": [0.012, 0.017], "max_deg": [2.44, 16.13], "ms": 3.2}
+{"m": "rko-lio", "voxel_size": 0.4, "merge": 1, "ok": 9, "lost": 0, "good": 9, "max_m": [0.06, 0.08], "final_m": [0.026, 0.053], "max_deg": [0.85, 0.95], "ms": 7.8}
+{"m": "rko-lio", "voxel_size": 0.4, "merge": 4, "ok": 9, "lost": 0, "good": 2, "max_m": [0.076, 0.384], "final_m": [0.031, 0.045], "max_deg": [2.11, 16.23], "ms": 1.9}
+{"m": "rko-lio", "voxel_size": 0.25, "merge": 2, "ok": 9, "lost": 0, "good": 9, "max_m": [0.023, 0.029], "final_m": [0.01, 0.018], "max_deg": [1.12, 1.27], "ms": 3.6}
+{"m": "rko-lio", "voxel_size": 0.25, "double_downsample": false, "ok": 9, "lost": 0, "good": 9, "max_m": [0.02, 0.032], "final_m": [0.008, 0.017], "max_deg": [0.49, 0.75], "ms": 7.7}
+{"m": "rko-lio", "voxel_size": 0.25, "max_correspondence_distance": 0.25, "ok": 9, "lost": 0, "good": 9, "max_m": [0.026, 0.037], "final_m": [0.013, 0.022], "max_deg": [0.55, 0.9], "ms": 5.8}
+{"m": "rko-lio", "voxel_size": 0.25, "min_beta": -1, "ok": 9, "lost": 0, "good": 9, "max_m": [0.027, 0.04], "final_m": [0.011, 0.026], "max_deg": [0.57, 0.76], "ms": 7.8}
+{"m": "kiss-icp", "voxel_size": 0.15, "merge": 1, "ok": 9, "lost": 0, "good": 8, "max_m": [0.013, 0.017], "final_m": [0.006, 0.011], "max_deg": [1.64, 2.03], "ms": [101.7, 132.9]}
+{"m": "kiss-icp", "voxel_size": 0.25, "merge": 1, "ok": 9, "lost": 0, "good": 8, "max_m": [0.023, 0.034], "final_m": [0.012, 0.019], "max_deg": [1.77, 2.11], "ms": [30.7, 56.0]}
+{"m": "kiss-icp", "voxel_size": 0.4, "merge": 1, "ok": 9, "lost": 0, "good": 6, "max_m": [0.042, 0.053], "final_m": [0.016, 0.039], "max_deg": [1.85, 2.75], "ms": [10.3, 22.1]}
+{"m": "kiss-icp", "voxel_size": 0.25, "merge": 2, "ok": 9, "lost": 0, "good": 1, "max_m": [0.03, 0.037], "final_m": [0.01, 0.013], "max_deg": [6.05, 7.08], "ms": [25.6, 33.0]}
+{"m": "kiss-icp", "voxel_size": 0.25, "merge": 4, "ok": 9, "lost": 3, "good": 0, "max_m": [0.402, 0.544], "final_m": [0.099, 0.494], "max_deg": [20.81, 26.51], "ms": [59.1, 135.2]}
+{"m": "kiss-icp", "voxel_size": 0.25, "initial_threshold": 0.5, "min_motion_th": 0.03, "ok": 9, "lost": 0, "good": 6, "max_m": [0.024, 0.032], "final_m": [0.014, 0.021], "max_deg": [1.82, 2.11], "ms": [33.9, 78.7]}
+{"m": "rko-lio", "voxel_size": 0.15, "double_downsample": false, "ok": 9, "lost": 0, "good": 9, "max_m": [0.011, 0.019], "final_m": [0.005, 0.012], "max_deg": [0.44, 0.61], "ms": [25.6, 86.4]}
