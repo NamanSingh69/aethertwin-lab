@@ -110,7 +110,9 @@ def test_a_live_run_keeps_the_imu_of_a_point_hole_and_only_reports_it(calibratio
 
 def test_a_stream_that_never_started_fails_in_seconds_and_is_named(calibration):
     """Waiting (capture_max_stream_gap_seconds) is for a stream that stops, not for one that was never there."""
-    server,_=node(SyntheticDevices(seed=1,width=160,height=100,points=300,camera=False))
+    class Silent(SyntheticDevices):  # it says it has a camera and never sends a frame (one that says it has none is another case: test_missing_parts)
+        def identity(self):return {**super().identity(),'camera':{'kind':'synthetic'}}
+    server,_=node(Silent(seed=1,width=160,height=100,points=300,camera=False))
     src=source(server,calibration,**FAST,capture_max_stream_gap_seconds=20.);src.end_at=time.monotonic()+15.;started=time.monotonic()
     try:
         with pytest.raises(TimeoutError,match='no camera frames'):list(src)

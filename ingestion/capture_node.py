@@ -288,18 +288,30 @@ class HardwareDevices:
     taken at start), and the raw SDK timestamp is sent alongside.
     """
     def __init__(self,live,root=Path('.'),*,reader=None,camera=None,calibration=None,decode_color=False,lidar_silence_seconds=3.,lidar_startup_seconds=15.,
-                 bringup=False):
-        from .live_source import load_measured_calibration
-        self.live=live;self.stop=threading.Event();self.threads=[];self.bringup=bool(bringup)
+                 bringup=False,with_camera=True):
+        self.reader_name='maker library';self.live=live;self.stop=threading.Event();self.threads=[];self.bringup=bool(bringup)
+        if not (with_camera or self.bringup):raise ValueError('A node without a camera runs in bring-up mode: there is nothing to calibrate')
         self.lidar_silence=float(lidar_silence_seconds);self.lidar_startup=float(lidar_startup_seconds)
-        if self.bringup:
+        if not with_camera:self.calibration,self.calibration_data,self.calibration_path=None,{},None
+        elif self.bringup:
             # Bring-up records calibration targets before any calibration exists: no calibration object at all.
             size=[live.get('camera_color_width') or live['camera_width'],live.get('camera_color_height') or live['camera_height']]
             self.calibration,self.calibration_data,self.calibration_path=None,{'image_size':size},None
-        else:self.calibration,self.calibration_data,self.calibration_path=calibration or load_measured_calibration(live,root)
+        else:
+            if calibration is None:from .live_source import load_measured_calibration;calibration=load_measured_calibration(live,root)  # needs OpenCV, which a stand-in computer may not have
+            self.calibration,self.calibration_data,self.calibration_path=calibration
         if reader is None:
-            try:from lab_sensors_native import L2Reader
-            except ImportError as exc:raise RuntimeError('The capture node needs the native Unitree SDK binding built on the Pi (native/README.md)') from exc
+            choice=live.get('lidar_reader') or ('auto' if self.bringup else 'sdk')  # auto: the maker's library, else ingestion/l2_packets.py; sdk: only the library; packets: only ours
+            if choice not in ('auto','sdk','packets'):raise ValueError('live.lidar_reader must be auto, sdk or packets')
+            L2Reader=None
+            if choice!='packets':
+                try:from lab_sensors_native import L2Reader
+                except ImportError as exc:
+                    if choice=='sdk':raise RuntimeError('The capture node needs the native Unitree SDK binding built on the Pi (native/README.md)') from exc
+            if L2Reader is None:
+                from .l2_packets import L2PacketReader as L2Reader
+                self.reader_name='own packet reader (not yet tried on a real L2)'
+                print(json.dumps({'event':'lidar_reader','reader':self.reader_name}),flush=True)
             reader=L2Reader(live['lidar_ip'],live['host_ip'],live['lidar_port'],live['host_port'],18)
         self.reader=reader;self.clock_offset=time.monotonic()-time.time()
         # L2 device time runs at ~0.503x the Pi clock (see LidarL2Driver.L2DeviceClock): fit it onto the Pi's
@@ -308,7 +320,7 @@ class HardwareDevices:
         from .lidar_l2_driver import L2DeviceClock
         scale=live.get('lidar_clock_scale')
         self.device_clock=L2DeviceClock() if scale is None else L2DeviceClock(scale=float(scale),offset=self.clock_offset if float(scale)==1. else None)
-        if camera is None:
+        if camera is None and with_camera:
             from .gemini_333l_driver import Gemini335LDriver
             try:camera=Gemini335LDriver(self.calibration,live['camera_width'],live['camera_height'],live['camera_fps'],
                 color_width=live.get('camera_color_width'),color_height=live.get('camera_color_height'),color_fps=live.get('camera_color_fps'),
@@ -319,9 +331,9 @@ class HardwareDevices:
         self.camera=camera
     def identity(self):
         meta=getattr(self.camera,'profile_metadata',{})
-        return {'synthetic':False,'bringup':self.bringup,'lidar':{'kind':'unitree-l2','lidar_ip':self.live.get('lidar_ip'),'serial':'not exposed by the SDK binding',
+        return {'synthetic':False,'bringup':self.bringup,'lidar':{'kind':'unitree-l2','lidar_ip':self.live.get('lidar_ip'),'serial':'not exposed by the SDK binding','reader':self.reader_name,
                 'clock_domain':'SDK synchronised epoch mapped to the node monotonic clock'},
-                'camera':{'kind':'orbbec-gemini-335l','device':meta.get('device'),'profile':meta.get('aligned_output') or meta.get('selected_source_depth'),
+                'camera':None if self.camera is None else {'kind':'orbbec-gemini-335l','device':meta.get('device'),'profile':meta.get('aligned_output') or meta.get('selected_source_depth'),
                           'alignment':meta.get('alignment')}}
     def start(self,sink):
         def lidar():
@@ -352,12 +364,13 @@ class HardwareDevices:
                     sink.camera(timestamp,raw['depth'],raw['depth_scale'],rgb,self.camera.last_clock_metadata.get('metadata',{}),
                                 device_color={'data':raw['color'],'format':raw['color_format']})
             except BaseException as exc:sink.fault('camera',f'Gemini acquisition failed: {exc}')
-        for target,name in ((lidar,'l2-capture'),(camera,'gemini-capture')):
+        for target,name in ((lidar,'l2-capture'),*(((camera,'gemini-capture'),) if self.camera is not None else ())):
             thread=threading.Thread(target=target,name=name,daemon=True);thread.start();self.threads.append(thread)
     def close(self):
         self.stop.set()
         for thread in self.threads:thread.join(timeout=3)
-        try:self.camera.close()
+        try:
+            if self.camera is not None:self.camera.close()
         finally:self.reader.close()
 
 
@@ -443,6 +456,7 @@ class CaptureServer:
         with self.lock:session=self.session
         return {'node_session':self.node_session,'uptime_seconds':time.monotonic()-self.started_mono,'address':list(self.address[:2]),**self.counts,
                 'last_error':self.last_error,'outbox':self.outbox.status(),'devices':self.sink.status(),
+                **({'l2_reader':self.devices.reader.status()} if hasattr(getattr(self.devices,'reader',None),'status') else {}),
                 'session':None if session is None else session.status()}
     def close(self):
         self.stop.set()
@@ -525,6 +539,8 @@ def main(argv=None):
     p.add_argument('--synthetic',action='store_true',help='Labelled synthetic devices (loopback tests and soaks only)')
     p.add_argument('--bringup',action='store_true',help='Real devices before a calibration exists (record calibration targets); '
                    'frames carry no calibration and the host must also run in bring-up mode')
+    p.add_argument('--own-reader',action='store_true',help='Read the L2 packets with ingestion/l2_packets.py even if the maker\'s library is there: logs lost lines and the sensor\'s own health (l2_reader in the status lines)')
+    p.add_argument('--no-camera',action='store_true',help='The camera or its cable is missing: LiDAR and IMU only, in bring-up mode (LiDAR-only path)')
     p.add_argument('--bind',help='Private address to listen on (overrides the config; e.g. the Pi\'s hotspot lease 192.168.137.37)')
     p.add_argument('--bind-interface',metavar='IFACE',help='Listen on the IPv4 address IFACE holds at start (Linux, e.g. wlan0 on the hotspot); '
                    'the node exits for a systemd restart if that address changes')
@@ -536,19 +552,21 @@ def main(argv=None):
     p.add_argument('--spool-max-gb',type=float,default=8.,help='Size cap of DIR; the oldest files of this run are removed at the cap')
     p.add_argument('--spool-min-free-gb',type=float,default=4.,help='Stop copying while the disk has less than this free')
     args=p.parse_args(argv)
+    if args.own_reader and args.synthetic:p.error('--own-reader needs a real L2')
+    if args.no_camera and args.generate_key:p.error('--generate-key stands alone')
     if args.generate_key:print(f'Wrote {rt.generate_key(args.generate_key)}; copy it to the processing host over SSH, never over the sensor link');return 0
     config=load_config(args.config) if args.config.exists() else {}
-    node=dict(config.get('capture_node') or {});live=dict(config.get('live') or {})
+    node=dict(config.get('capture_node') or {});live=dict(config.get('live') or {})|({'lidar_reader':'packets'} if args.own_reader else {})
     key_file=args.key_file or node.get('key_file')
     if not key_file:raise SystemExit('Set capture_node.key_file or pass --key-file')
     key=rt.load_key(key_file);root=source_root(args.config)
     interface=None if args.bind else args.bind_interface or node.get('bind_interface')
     try:bind=bind_address(node,args.bind,interface)
     except (RuntimeError,ValueError) as exc:print(json.dumps({'event':'bind_failed','interface':interface,'error':str(exc)}),flush=True);return 6
-    if args.synthetic:devices=SyntheticDevices(**(node.get('synthetic') or {}));calibration_path=None
+    if args.synthetic:devices=SyntheticDevices(**{**(node.get('synthetic') or {}),**({'camera':False} if args.no_camera else {})});calibration_path=None
     else:
         calibration_path=None
-        try:devices=HardwareDevices(live,root,decode_color=node.get('color_codec','device')!='device',bringup=args.bringup);calibration_path=devices.calibration_path
+        try:devices=HardwareDevices(live,root,decode_color=node.get('color_codec','device')!='device',bringup=args.bringup or args.no_camera,with_camera=not args.no_camera);calibration_path=devices.calibration_path
         except Exception as exc:
             print(json.dumps({'event':'device_open_failed','error':str(exc)}),flush=True);devices=FailedDevices(exc)
     spool=None if args.spool is None else Spool(args.spool,max_bytes=int(args.spool_max_gb*1024**3),min_free_bytes=int(args.spool_min_free_gb*1024**3))

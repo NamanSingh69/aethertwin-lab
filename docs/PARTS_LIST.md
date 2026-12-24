@@ -1,6 +1,8 @@
 # Parts for the January lab session
 
-Nothing here has been ordered. Prices are from web search results on 23 Dec 2026 and were **not** checked on the live
+**Nothing here will be ordered (decided 25 December): lab stock and friends only. What replaces each missing part: [`BACKUP_PLAN.md`](BACKUP_PLAN.md).**
+
+Prices are from web search results on 23 Dec 2026 and were **not** checked on the live
 pages; delivery of 3-7 days is an estimate, so order by about **27 December** for 5 January. Look in the lab's stock first.
 
 ## 1. Buy or find first (small, and each removes a known problem)

@@ -6,7 +6,7 @@ import pytest
 cv2=pytest.importorskip('cv2')
 from hole_board_synth import (K,DIST,as_built,random_poses,record_holes,true_extrinsics)
 from test_calibrate_rig import TAPE_GUESS,capture_report,rotation_error
-from tools import calibrate_rig
+from tools import calibrate_rig,calibration_board as cb
 
 ARGS=['--target','holes','--initial-guess',TAPE_GUESS]
 
@@ -50,3 +50,25 @@ def test_too_few_poses_write_nothing_whatever_the_flags(session,tmp_path,monkeyp
 def test_each_target_asks_for_its_own_options(tmp_path,capsys):
     with pytest.raises(SystemExit):calibrate_rig.main([str(tmp_path),'--output',str(tmp_path/'c.json')])
     assert '--square' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('preset',['standard','carton'])
+def test_the_marker_advice_gives_the_spacing_of_the_board_in_use(preset):
+    args=calibrate_rig.parser().parse_args(['rec','--output','x.json','--preset',preset,*ARGS])
+    final={'summary':{'holds_accepted':0,'validation_holds':[],'training_holds':[],'holds':[]},'calibration':None,'report':None,'error':'none'}
+    advice={c['check']:c.get('advice') for c in calibrate_rig.evaluate(final,final,np.eye(4),args)}['marker placement mm']
+    assert f'({cb.marker_to_hole_mm(cb.PRESETS[preset])[0]:.0f} mm)' in advice
+
+
+@pytest.mark.parametrize('preset,where',[('standard','Board on a chair seat: at least 1.7-2.2 m away'),('carton','Carton board on a low box: 1.2-2.2 m away (from 1.4 m when turned)')])
+def test_a_refused_session_says_where_to_stand_the_board_in_use(preset,where,tmp_path,monkeypatch,capsys):
+    monkeypatch.setattr(calibrate_rig.holes,'detect_holds',lambda recording,args:([],K,DIST,[640,400],'synthetic'))
+    assert calibrate_rig.main([str(tmp_path/'rec'),*ARGS,'--preset',preset,'--output',str(tmp_path/'cal.json'),'--rehearsal'])==2
+    assert where in capsys.readouterr().err
+
+
+def test_a_forgotten_preset_is_suspected_before_anyone_records_again():
+    from types import SimpleNamespace as N
+    from tools.calibrate_rig import preset_hint
+    assert 'again with --preset carton' in preset_hint(N(target='holes',preset='standard'),0,12) and 'without --preset' in preset_hint(N(target='holes',preset='carton'),0,12)
+    assert preset_hint(N(target='holes',preset='standard'),3,12) is preset_hint(N(target='screen',preset='standard'),0,12) is None

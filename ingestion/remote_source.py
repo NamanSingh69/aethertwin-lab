@@ -41,6 +41,11 @@ MAX_BRINGUP_PIXELS=1920*1200;MAX_BRINGUP_CAMERA_BYTES=16*1024*1024
 STREAM_NAMES={'cloud':'LiDAR points','imu':'IMU samples','camera':'camera frames'}
 
 
+def without_camera(identity):
+    """Whether the node says it has no camera (started with --no-camera), as opposed to one that failed or is silent."""
+    devices=identity.get('devices') or {};return 'camera' in devices and devices['camera'] is None and not devices.get('failed')
+
+
 def expected_camera_size(config,calibration_data):
     """(width, height) of the aligned camera frames: the calibration's image size, else the configured profile; None if neither."""
     size=calibration_data.get('image_size') or [config.get('camera_color_width') or config.get('camera_width'),
@@ -97,7 +102,7 @@ class RawSensorClient:
         # Repeated short sessions (a clock that keeps jumping, a node that keeps failing) or auth failures end in an explicit fatal error.
         self.short_sessions=0;self.auth_streak=0;self.connecting=None;self.dropped_camera_seq=None;self.node_utc_first=None
         self.stop=threading.Event();self.lock=threading.Lock();self.thread=None;self.channel=None;self.send_lock=threading.Lock()
-        self.state='connecting';self.segment=0;self.identity=None;self.fatal=None;self.last_error=None;self.faults={}
+        self.streams=tuple(STREAM_NAMES);self.state='connecting';self.segment=0;self.identity=None;self.fatal=None;self.last_error=None;self.faults={}
         self.connected_event=threading.Event();self.clock=None;self.disconnected_at=None;self.fragment=None
         self.expected={'imu':None,'cloud':None,'camera':None};self.last_mono={'imu':None,'cloud':None,'camera':None}
         self.counts={'connections':0,'connect_failures':0,'auth_failures':0,'protocol_errors':0,'stalls':0,'segments':0,'clock_jumps':0,
@@ -142,7 +147,7 @@ class RawSensorClient:
 
     def stream_ages(self):
         """Seconds since anything of each stream arrived, or since the first connection (None: never connected)."""
-        now=rt.host_monotonic();return {s:None if s not in self.arrived else max(0.,now-self.arrived[s]) for s in STREAM_NAMES}
+        now=rt.host_monotonic();return {s:None if s not in self.arrived else max(0.,now-self.arrived[s]) for s in self.streams}
 
     def _send(self,kind,meta=None):
         with self.send_lock:self.channel.send(kind,meta)
@@ -184,6 +189,7 @@ class RawSensorClient:
                 self.stop.wait(delay);delay=min(delay*2,self.backoff[1]);continue
             if self.stop.is_set():channel.sock.close();return
             delay=self.backoff[0];self.auth_streak=0;session_started=time.monotonic();self.node_utc_first=None
+            self.streams=tuple(s for s in STREAM_NAMES if s!='camera' or not without_camera(identity))
             with self.lock:self.channel=channel;self.identity=identity;self.clock=clock;self.counts['connections']+=1
             self.new_segment('connected' if self.counts['connections']==1 else f'reconnected after: {self.last_error}')
             channel.sock.settimeout(self.stall_seconds)
@@ -474,11 +480,13 @@ class RemoteSensorSource:
         devices=identity.get('devices') or {}
         if devices.get('synthetic') and not self.allow_synthetic:
             raise IdentityMismatch('Capture node runs synthetic devices; live mode refuses them (set allow_synthetic_capture only for tests)')
-        node=(identity.get('calibration') or {}).get('sha256')
+        node=(identity.get('calibration') or {}).get('sha256');blind=without_camera(identity)
         if self.bringup:
             if node is not None or (not devices.get('synthetic') and not devices.get('bringup')):
                 raise IdentityMismatch('This host is in bring-up mode but the capture node is not (start it with --bringup)')
+            if hasattr(self,'sync'):self.sync.camera_required=not blind
             return
+        if blind:raise IdentityMismatch('The capture node has no camera: take the LiDAR-only path (no --live)')
         if devices.get('bringup'):raise IdentityMismatch('Capture node runs in bring-up mode (no calibration); live processing needs the measured calibration')
         if not devices.get('synthetic') and node!=self.calibration_identity['sha256']:
             raise IdentityMismatch(f'Calibration differs between capture node ({node}) and this host ({self.calibration_identity["sha256"]}); copy the same measured file to both')

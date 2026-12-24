@@ -16,7 +16,8 @@ raw data backed up. Each result is labelled Wi-Fi, and LiDAR-only if it was.
 - **Rig hand (R):** cables, mount, cart, calibration board. The only one who touches the rig.
 - **Scribe (S):** tape measure, floor tape, photos, the written sheet of numbers, stopwatch against this table.
 
-**Bring** (part list and prices: [`PARTS_LIST.md`](PARTS_LIST.md)):
+**Bring** (part list and prices: [`PARTS_LIST.md`](PARTS_LIST.md); **a part is missing or dies: [`BACKUP_PLAN.md`](BACKUP_PLAN.md)**, or ask
+`tools/backup_plan.py camera pi`):
 
 - Laptop and charger (SSH key `~/.ssh/aethertwin_ed25519` on it); cart with Pi 5, Pi supply (official 27 W if bought),
   L2 and its adapter, L2 Ethernet cable, Gemini 336L and its USB cable, floor power strip.
@@ -65,7 +66,8 @@ Open work and errands before the day, with fallbacks: [`PRE_LAB_PLAN.md`](PRE_LA
 
 - Bring the laptop's main checkout (the folder that has `.venv`, `.venv-gpu`, `config/capture_node.key` and
   `.local/rig.json`) to the commit you will use. Every command in this file runs from that folder.
-- Print the board sheets and build the board: [`HARDWARE_SETUP.md`](HARDWARE_SETUP.md) section 7b.
+- Print the board sheets and build the board: [`HARDWARE_SETUP.md`](HARDWARE_SETUP.md) section 7b. No foam board: a smaller one from flat
+  cardboard, 800 x 640 mm; its sheets come from the command below with `--preset carton` added.
 
 ```powershell
 New-Item -ItemType Directory -Force reports\lab_jan27
@@ -149,9 +151,10 @@ up` with a ping `ok`, one Orbbec device, and the Pi at the local commit. The rec
 **Go / no-go:** go only with power `ok (0x0)` and no gap. Any under-voltage (`0x50000` means it happened since boot)
 or gap: fix, reboot the Pi if it was power, repeat.
 
-**Fallback:** Pi not found: read its lease on the hotspot page and add `--pi labpi@<PI_IP>` after `rig.py`.
+**Fallback:** Pi not found: read its lease on the hotspot page and add `--pi labpi@<PI_IP>` after `rig.py`. Pi dead or missing: another computer
+reads the L2 ([`BACKUP_PLAN.md`](BACKUP_PLAN.md) section 1). Camera missing: `rig.py node restart --no-camera`, then LiDAR-only.
 Power fault: the official 5 A supply. Gap again: change the L2 Ethernet cable or plug. Camera missing: reseat its
-cable, then `rig.py node restart`.
+cable, then `rig.py node restart --camera`.
 
 ### Step 2. Hole gauge, measure, mount
 
@@ -272,8 +275,12 @@ at 640x400, the hotspot profile's size.
    least 0.2 m in two directions; also turn up to 35 and tilt up to 15 degrees. Holds within 10 cm and 5 degrees of
    each other count once.
 
+**Cardboard board (800 x 640 mm, simulated only):** the ruler check is **207 mm** (165 across, 125 down), not 271. Stand it on a low box
+1.2-2.2 m from the camera (from 1.4 m when turned) and go well to the left and right of the picture. Add `--preset carton` to the `calibrate_rig.py` command below
+(in the guide: `e`, then change the end of the command); without it every pose is refused. The recording stays good: run it again.
+
 ```powershell
-.venv\Scripts\python.exe tools/rig.py node restart
+.venv\Scripts\python.exe tools/rig.py node restart --camera
 .venv\Scripts\python.exe tools/rig.py record calib_board_jan27 --duration 420 --motion stationary
 .venv\Scripts\python.exe tools/recording_qa.py $env:USERPROFILE\aethertwin_rec\calib_board_jan27 --purpose calibration --target holes
 .venv\Scripts\python.exe tools/calibrate_rig.py $env:USERPROFILE\aethertwin_rec\calib_board_jan27 --target holes --initial-guess="<CAM_GUESS>" --output config/calibration_extrinsics_640x400.json
@@ -685,7 +692,8 @@ scribe's sheet.
 
 **Go / no-go:** do not leave, or reuse the laptop disk, before the `/L` pass exits 0.
 
-**Fallback:** no drive: leave the recordings where they are and copy them that evening; delete nothing.
+**Fallback:** no drive, or one too small: `tools/backup_recordings.py` spreads a checked copy over several USB sticks or a friend's laptop
+([`BACKUP_PLAN.md`](BACKUP_PLAN.md) section 5). Nothing at all: copy them that evening; delete nothing.
 
 ## After the session (not timed)
 

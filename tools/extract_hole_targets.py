@@ -21,7 +21,7 @@ from tools import calibration_board as cb,extract_calibration_targets as targets
 
 CELL=.01  # coarse search grid, metres
 RIM_BINS=60  # directions around a hole (6 degrees, 1 cm of rim)
-TARGET_KIND='four-hole foam board with ArUco markers (tools/calibration_board.py)'
+TARGET_KIND='four-hole board with ArUco markers (tools/calibration_board.py)'
 
 
 def fit_markers(found,K,dist,geometry):
@@ -258,14 +258,14 @@ def lidar_holes(points,predicted,geometry,args,rng):
 
 def detect_holds(recording,args):
     """Still board poses seen by the markers: (holds, K, distortion, image_size, intrinsics_source)."""
-    geometry=cb.load_geometry(args.board_measured)
+    geometry=cb.load_geometry(args.board_measured,args.preset)
     return targets.detect_holds(recording,args,pose_of=lambda image,K,dist:board_pose(image,K,dist,geometry,offsets=True))
 
 
 def build_targets(holds,K,dist,image_size,args,guess,*,validation_holds=None,intrinsics_source=None,recording=None):
     """(arrays or None, summary) like targets.build_targets, with the four hole centres of each accepted hold."""
     import cv2
-    rng=np.random.default_rng(args.seed);geometry=cb.load_geometry(args.board_measured);model=geometry.hole_points()
+    rng=np.random.default_rng(args.seed);geometry=cb.load_geometry(args.board_measured,args.preset);model=geometry.hole_points()
     accepted=[];report=[];holds=targets.merge_split_holds(holds,args)
     for index,hold in enumerate(holds):
         rvec=np.median(np.array([p[0] for p in hold['poses']]),axis=0);tvec=np.median(np.array([p[1] for p in hold['poses']]),axis=0)
@@ -285,7 +285,7 @@ def build_targets(holds,K,dist,image_size,args,guess,*,validation_holds=None,int
         validation_holds={a[0] for i,a in enumerate(accepted) if args.holdout_every and (i+1)%args.holdout_every==0}
     validation=[a for a in accepted if a[0] in validation_holds];training=[a for a in accepted if a[0] not in validation_holds]
     summary={'schema_version':1,'recording':None if recording is None else str(recording),'intrinsics_source':intrinsics_source,
-             'target':{'kind':TARGET_KIND,'holes_m':[list(h) for h in geometry.holes],'hole_radius_m':geometry.hole_radius,
+             'target':{'kind':TARGET_KIND,'preset':args.preset,'holes_m':[list(h) for h in geometry.holes],'hole_radius_m':geometry.hole_radius,
                        'markers_m':[list(m) for m in geometry.markers],'marker_size_m':geometry.marker_size,
                        'as_built_file':None if args.board_measured is None else str(args.board_measured)},
              'holds_found':len(holds),'holds_accepted':len(accepted),'training_holds':[a[0] for a in training],
@@ -303,6 +303,7 @@ def build_targets(holds,K,dist,image_size,args,guess,*,validation_holds=None,int
 def add_arguments(p):
     """Options of the four-hole board only; holds and plane options are the shared ones of extract_calibration_targets."""
     p.add_argument('--board-measured',type=Path,help='As-built JSON of the four-hole board, millimetres (tools/calibration_board.py)')
+    p.add_argument('--preset',choices=sorted(cb.PRESETS),default='standard',help='Which four-hole board was built (tools/calibration_board.py)')
     p.add_argument('--hole-search',type=float,default=.3,help='Search the hole pattern this far from the predicted place, metres')
     p.add_argument('--min-pattern-score',type=float,default=.3);p.add_argument('--min-returns-per-m2',type=float,default=800.)
     p.add_argument('--hole-edge-margin',type=float,default=.025);p.add_argument('--max-hole-filled',type=float,default=.08)

@@ -13,7 +13,8 @@ T_lidar_camera; it only finds and labels the board in the cloud and never enters
 
 With `--target holes` the target is the four-hole foam board of tools/calibration_board.py instead of the monitor
 (tools/extract_hole_targets.py): no --cols/--rows/--square/--board-size, poses of ~10 s each with a wall 0.3 m or
-more behind the board, --board-measured for its tape-measured positions. Each pose gives four hole centres; the
+more behind the board, --board-measured for its tape-measured positions, --preset carton for the smaller cardboard
+board (give it whenever the sheets were printed with it). Each pose gives four hole centres; the
 acceptance gates below are the same, plus at least four fitted poses whatever the flags say.
 
 Steps:
@@ -42,7 +43,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-from tools import extract_calibration_targets as targets,extract_hole_targets as holes  # noqa: E402
+from tools import calibration_board as cb,extract_calibration_targets as targets,extract_hole_targets as holes  # noqa: E402
 
 REAL_LABEL='real devices via the Pi capture node'
 
@@ -125,10 +126,19 @@ ADVICE={
  'pass 1 to pass 2 change deg':'Remove clutter next to the target and record more holds in different orientations.'}
 
 
+def preset_hint(args,accepted,held):
+    """No hold at all accepted looks like the solver expecting the other board: said first, before anyone records again."""
+    if args.target!='holes' or accepted or not held:return None
+    if args.preset=='carton':return 'FIRST: is this the big board (1000 x 800 mm)? Then run this command again without --preset carton: the recording is good.'
+    return 'FIRST: is this the cardboard board (800 x 640 mm)? Then run this command again with --preset carton: the recording is good.'
+
+
 def evaluate(final,first,guess,args):
     """Acceptance checks for the final pass: a list of {check, value, limit, passed, advice (when failed)}."""
+    advice=dict(ADVICE)  # the ruler distance is the one of the board in use
+    if args.target=='holes':advice['marker placement mm']=advice['marker placement mm'].replace('271 mm',f'{cb.marker_to_hole_mm(cb.PRESETS[args.preset])[0]:.0f} mm')
     checks=[];add=lambda name,value,limit,passed:checks.append({'check':name,'value':value,'limit':limit,'passed':bool(passed),
-                                                                **({} if passed else {'advice':ADVICE[name]})})
+                                                                **({} if passed else {'advice':advice[name]})})
     summary=final['summary'];add('accepted holds',summary['holds_accepted'],f">= {args.min_holds}",summary['holds_accepted']>=args.min_holds)
     add('held-out holds',len(summary['validation_holds']),f'>= {args.min_validation_holds}',len(summary['validation_holds'])>=args.min_validation_holds)
     if args.target=='holes':  # four centres a pose: fewer than four poses cannot carry a fit, whatever --min-holds says
@@ -282,8 +292,9 @@ def main(argv=None):
         print(f"  {'ok  ' if c['passed'] else 'FAIL'} {c['check']}: {c['value'] if not isinstance(c['value'],float) else round(c['value'],4)} ({c['limit']})")
         if not c['passed']:print(f"       -> {c['advice']}")
     if not accepted:
-        where=('Board on a chair seat: at least 1.7-2.2 m away (docs/HARDWARE_SETUP.md 7b).' if args.target=='holes' else
+        where=(f'{cb.STAND[args.preset]} (docs/HARDWARE_SETUP.md 7b).' if args.target=='holes' else
                'Screen from about 1 m to 2.5 m, spread left and right (docs/LAB_DAY.md step 5).')
+        if hint:=preset_hint(args,final['summary']['holds_accepted'],len(holds_found)):print(hint,file=sys.stderr)
         print(f"NOT accepted: nothing written. Do what the line under each FAIL says; per-hold reasons: {workdir} (pass*_targets.json). {where}",
               file=sys.stderr);return 2
     document=calibration_document(final,first,checks,provenance,args,measured)

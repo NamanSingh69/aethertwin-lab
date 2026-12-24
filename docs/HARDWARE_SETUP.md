@@ -147,6 +147,15 @@ cases): measure all four. Using the board upside down does no harm.
 the camera lens. A tape is good to about 1 cm, so this catches errors of 2 cm and more, not smaller ones; agreement with
 a monitor calibration is the better second opinion.
 
+**No foam board** (simulated only, `reports/calibration_board/README.md`). Cut the smaller board from a flat carton
+panel: **800 x 640 mm**, holes of **80 mm radius** at x +/-160, y +/-120 mm, markers **120 mm** at x +/-325, y +/-245 mm.
+Print its sheets with `tools/calibration_board.py --preset carton --output ...` and give `calibrate_rig.py` the same
+`--preset carton` (without it every pose is refused). The ruler check is **207 mm** (165 across, 125 down), not 271; a
+`board.json` is read against this board. Use one uncreased panel, as flat as it can be (bend up to 10 mm was simulated;
+glue strips behind it if it flexes, clear of the holes), and trim anything hanging into a hole. Stand it on a low box
+**1.2-2.2 m** from the camera, from 1.4 m when turned (the far figures below are for the big board), and go well to the left and right of the
+picture, or the positions may spread too little to be accepted.
+
 **Use it:** runbook step 5 (poses, hold time, commands, gate). Placement figures that step relies on:
 
 - The board stands on a box, stool or chair with the whole board **above the LiDAR** (the upright L2 sees nothing below

@@ -95,7 +95,7 @@ def main(argv=None):
     from core.async_recording import AsyncRecorder
     from ingestion.live_source import open_live_source
     from ingestion.recorder_replayer import FrameRecorder
-    from ingestion.remote_source import STREAM_NAMES
+    from ingestion.remote_source import STREAM_NAMES,without_camera
     import numpy as np
     config=load_config(args.config);live=dict(config['live']);live['source']='remote'
     live['capture_max_stream_gap_seconds']=args.max_gap
@@ -106,7 +106,8 @@ def main(argv=None):
     level=args.compression_level if args.compression_level is not None else options.get('compression_level',1)
     if args.output.exists() and any(args.output.iterdir()):raise SystemExit(f'{args.output} exists and is not empty; choose a new directory')
     source=open_live_source(live,ROOT)
-    identity=source.client.identity or {}
+    identity=source.client.identity or {};reader=str(((identity.get('devices') or {}).get('lidar') or {}).get('reader') or '')
+    if reader.startswith('own'):print(f'NOTE: the node reads the L2 with its {reader}: check the first 60 s with recording_qa before trusting it',flush=True)
     metadata={'motion_mode':args.motion,'recording_policy':'synchronized_raw_frames','source':'pi_capture_node',
               'calibration':'none (bring-up: factory intrinsics in frame diagnostics only)' if args.bringup else live.get('calibration'),
               'node_identity':{k:identity.get(k) for k in ('host','node_session','node_version','boot_id','platform','devices','codecs','calibration')}}
@@ -149,7 +150,7 @@ def main(argv=None):
     import cv2
     report={'schema_version':1,'kind':'raw_capture','date_utc':datetime.now(timezone.utc).isoformat(),
         'label':'real devices via the Pi capture node' if not (identity.get('devices') or {}).get('synthetic') else 'SYNTHETIC node (rehearsal), not a hardware result',
-        'bringup_uncalibrated':args.bringup,'motion':args.motion,'duration_requested_s':args.duration,'elapsed_s':elapsed,
+        'bringup_uncalibrated':args.bringup,'camera':'none' if without_camera(identity) else 'present','motion':args.motion,'duration_requested_s':args.duration,'elapsed_s':elapsed,
         'frames':frames,'frames_hz':frames/elapsed if elapsed else None,'sensor_time_span_s':None if first_ts is None else last_ts-first_ts,
         'error':error,'stream_gaps':gaps,'coach':coach.summary(),'recorder':recorder.status(),'transport':status,'timeline':timeline,
         'host':{'name':platform.node(),'platform':platform.platform(),'processor':platform.processor(),'cpu_count':os.cpu_count(),

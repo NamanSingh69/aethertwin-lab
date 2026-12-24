@@ -54,12 +54,13 @@ class ReplayDevices:
     so every stream stays monotonic across loops. The end of a non-looping pass, or a read error, is a FAULT.
     """
     def __init__(self,recording,*,loop=True,max_frames=None,calibration=None,lead_seconds=1.,clock=rt.host_monotonic,
-                 lidar_queue_events=4000,camera_queue_frames=48,silence=None,wait_for_host=False):
+                 lidar_queue_events=4000,camera_queue_frames=48,silence=None,wait_for_host=False,camera=True):
         from ingestion.recorder_replayer import ReplaySource
         self.path=Path(recording);self.source=ReplaySource(self.path);self.loop=bool(loop);self.clock=clock
         self.max_frames=None if max_frames is None else int(max_frames);self.lead=float(lead_seconds)
         if self.max_frames is not None and self.max_frames<2:raise ValueError('Replay needs at least two frames')
-        self.calibration=calibration;self.bringup=calibration is None
+        self.calibration=calibration;self.bringup=calibration is None;self.camera=bool(camera)  # False: as with --no-camera on the node
+        if not self.camera and not self.bringup:raise ValueError('A node without a camera has no calibration')
         self.wait_for_host=bool(wait_for_host)  # the recording begins when a host is there to receive it, so none of it is missed
         self.silence=silence  # (from, for) in seconds after the start: no sweeps, IMU and camera go on, as on 5 November
         self.stop=threading.Event();self.threads=[];self.epoch=None
@@ -77,7 +78,7 @@ class ReplayDevices:
         return {'synthetic':True,'bringup':self.bringup,
                 'replay':{'label':LABEL,'recording':self.path.name,'frames':len(self.source),'loop':self.loop,'max_frames':self.max_frames,
                           'recording_metadata':self.metadata},
-                'lidar':{'kind':'replay-of-unitree-l2','serial':'replay'},'camera':self.camera_identity}
+                'lidar':{'kind':'replay-of-unitree-l2','serial':'replay'},'camera':self.camera_identity if self.camera else None}
     def start(self,sink):
         if self.wait_for_host and not sink.outbox.active:
             def wait():
@@ -104,7 +105,8 @@ class ReplayDevices:
             start=float(frame.timestamp)+base;duration=float(frame.sweep_duration or 0.)
             device=float((frame.raw_timestamps or {}).get('lidar',frame.timestamp+self.device_offset))+shift
             events.append((start+max(duration,1e-4),'cloud',(int(frame.frame_id)+state['frame_shift'],device,start,duration,wire_points(frame.lidar_points))))
-        if frame.rgb is None or frame.depth is None or frame.camera_timestamp is None:self.counts['frames_without_camera']+=1
+        if not self.camera:pass
+        elif frame.rgb is None or frame.depth is None or frame.camera_timestamp is None:self.counts['frames_without_camera']+=1
         elif float(frame.camera_timestamp)<=state['camera']:self.counts['camera_duplicates']+=1
         else:
             t=float(frame.camera_timestamp);state['camera']=t;d=frame.diagnostics or {};raw=frame.raw_timestamps or {}
@@ -190,6 +192,7 @@ def main(argv=None):
     p.add_argument('--calibration',type=Path,help='Calibration JSON announced to the host (omit for bring-up: no calibration)')
     p.add_argument('--bind',default='127.0.0.1');p.add_argument('--port',type=int,default=7600)
     p.add_argument('--allow',action='append',help='Allowed processing host (repeatable; default 127.0.0.1)')
+    p.add_argument('--no-camera',action='store_true',help='Planted fault: the camera is missing (a node started with --no-camera)')
     p.add_argument('--no-loop',action='store_true',help='One pass, then a FAULT (the host stops) instead of looping')
     p.add_argument('--max-frames',type=int,help='Replay only the first N frames per pass');p.add_argument('--duration',type=float)
     p.add_argument('--wait-for-host',action='store_true',help='Begin the recording when a host connects, not at start-up')
@@ -199,7 +202,7 @@ def main(argv=None):
     if args.generate_key and not args.key_file.exists():rt.generate_key(args.key_file)
     key=rt.load_key(args.key_file);config=load_config(args.config);node=dict(config.get('capture_node') or {})
     calibration=None if args.calibration is None else json.loads(args.calibration.read_text(encoding='utf-8'))
-    devices=ReplayDevices(args.recording,loop=not args.no_loop,max_frames=args.max_frames,calibration=calibration,silence=args.silence_lidar,wait_for_host=args.wait_for_host)
+    devices=ReplayDevices(args.recording,loop=not args.no_loop,max_frames=args.max_frames,calibration=calibration,silence=args.silence_lidar,wait_for_host=args.wait_for_host,camera=not args.no_camera)
     server=CaptureServer(devices,key,bind=args.bind,port=args.port,allowed_peers=args.allow or ['127.0.0.1'],calibration_path=args.calibration,
         codecs={'depth':node.get('depth_codec','raw'),'color':node.get('color_codec','device'),'color_quality':node.get('color_quality',90),
                 'depth_level':node.get('depth_level',1),'camera_forward':node.get('camera_forward','all'),

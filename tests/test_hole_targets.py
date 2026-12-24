@@ -4,7 +4,7 @@ import pytest
 
 cv2=pytest.importorskip('cv2')
 from hole_board_synth import (K,DIST,SPARSE_STEP,scene,render,background_image,board_placement,clutter,lidar_cloud,
-                              random_poses,true_extrinsics,as_built,box,photograph)
+                              random_poses,true_extrinsics,as_built,box,photograph,ragged)
 from test_calibrate_rig import TAPE_GUESS
 from tools import calibration_board as cb,extract_hole_targets as eh
 from tools.extract_calibration_targets import initial_guess
@@ -111,3 +111,38 @@ def test_a_board_used_upside_down_is_extracted_as_well_as_upright():
     assert centres is not None,quality
     truth=GEOMETRY.hole_points()@R.T+c
     assert R[2,1]>0 and np.max(np.linalg.norm(centres-truth,axis=1))<.012  # board "down" points up: it is upside down
+
+
+def carton_hold(seed,preset):
+    """One synthetic hold of the carton board, extracted with the tool told it is `preset`."""
+    rng=np.random.default_rng(seed);T=true_extrinsics();carton=cb.PRESETS['carton']
+    image,cloud,truth,*_=scene((1.6,5,10,5,.05),T,carton,rng,noise=.01)
+    assumed=cb.PRESETS[preset];args=arguments('--preset',preset);seen=eh.board_pose(image,K,DIST,assumed)
+    assert seen is not None
+    centres,quality=eh.lidar_holes(cloud.astype(float),predicted(*seen[:2],geometry=assumed),assumed,args,rng)
+    return centres,quality,truth
+
+
+def test_the_carton_board_is_extracted_with_its_preset_and_refused_without_it():
+    centres,quality,truth=carton_hold(5,'carton')
+    assert centres is not None,quality
+    assert np.max(np.linalg.norm(centres-truth,axis=1))<.012
+    centres,quality,_=carton_hold(5,'standard')
+    assert centres is None,quality
+
+
+def test_the_simulator_can_bow_a_board_roughen_its_holes_and_lose_returns():
+    T=true_extrinsics();R,c=board_placement(2.,0,0,0,.05,T,GEOMETRY);rough=ragged(np.random.default_rng(2),.006)
+    def front(**options):  # returns on the face, board frame; nothing but the room behind
+        cloud=lidar_cloud(R,c,[],GEOMETRY,np.random.default_rng(1),noise=0.,mixed=0.,**options).astype(float);local=(cloud-c)@R
+        return local[(np.abs(local[:,2])<.03)&(np.abs(local[:,0])<GEOMETRY.width/2)&(np.abs(local[:,1])<GEOMETRY.height/2)]
+    flat=front();hole=np.array(GEOMETRY.holes[0]);nearest=lambda p:np.linalg.norm(p[np.abs(p[:,2])<1e-4,:2]-hole,axis=1).min()
+    assert nearest(flat)>GEOMETRY.hole_radius-1e-4
+    assert GEOMETRY.hole_radius-.0061<nearest(front(rough=rough))<GEOMETRY.hole_radius-.003
+    bent=front(bow=-.01);middle=bent[np.abs(bent[:,0])<.02,2];side=bent[np.abs(bent[:,0])>.48,2]
+    assert np.median(middle)==pytest.approx(-.01,abs=.001) and np.median(side)==pytest.approx(-.001,abs=.001)
+    assert .55<len(front(lost=.4))/len(flat)<.65
+    *_,truth,R2,c2,_=scene((2.,0,0,0,.05),T,GEOMETRY,np.random.default_rng(1),bow=.01)
+    np.testing.assert_allclose((truth-c2)@R2,GEOMETRY.hole_points()+[0,0,.0084],atol=1e-6)
+    built=as_built(np.random.default_rng(3),.005,cb.PRESETS['carton'])  # a carton as cut: the other sizes stay the carton's
+    assert (built.width,built.marker_size)==(.8,.12) and np.linalg.norm(np.subtract(built.holes,cb.PRESETS['carton'].holes),axis=1)==pytest.approx([.005]*4)

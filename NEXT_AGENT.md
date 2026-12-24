@@ -81,12 +81,12 @@ latency, LEDs, the wired link. `hardware_verified` is false.
 ## 4. Next tasks
 
 1. **Baseline check** before changing code: `tools/repository_manifest.py --check`, `tools/fast_check.py --full`, and in `web/`
-   `npm test` and `npm run build` with a clean `git status`. On 25 December: 1,433 Python tests passed (13 skipped), 139 web tests,
+   `npm test` and `npm run build` with a clean `git status`. On 25 December: 1,515 Python tests passed (13 skipped), 139 web tests,
    45 browser tests. If `npm` fails with `ENOENT ... mkdir`, its cache points to a drive that is not connected: set `npm_config_cache`
    to a folder on `C:` for that shell.
 2. **Until the lab day:** S1 to S12 of `docs/PRE_LAB_PLAN.md` are done; what is left there is by hand (H1 to H6). Faults found from now on
    get a failing test first, one change per commit, simulated results labelled. Code that records, builds or runs live is frozen from 3 January.
-3. **On the lab day:** follow `docs/LAB_DAY.md`. At each step give the human numbered physical instructions, wait for the result, verify
+3. **On the lab day:** follow `docs/LAB_DAY.md`; for anything missing or dead, `docs/BACKUP_PLAN.md` (written by `tools/backup_plan.py --write`). At each step give the human numbered physical instructions, wait for the result, verify
    on the device and record the evidence under `reports/`. Record first, compute later.
 4. **After it:** "After the session" in the runbook; then replace simulated claims by measured ones in the README, the landing page and the poster, export a new replay, and ask before anything goes public.
 

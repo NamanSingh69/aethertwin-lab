@@ -16,7 +16,7 @@ in the rehearsal (S6), each with a test.
 | Time runs out | The plan is 195 minutes with no slack; the build of a 600 s scan alone took about 20, now 13 LiDAR-only and 17 with the camera (the latter on a simulated scan) | S4, S5, S6, S10 |
 | Calibration is refused | The four-hole board has only ever met simulated data | H2; monitor; then LiDAR-only |
 | The laptop runs out of memory | It stopped two rehearsals on 23 December | S7 |
-| Parts are missing | Nothing has been ordered | H1 |
+| Parts are missing | Nothing will be ordered. Only no LiDAR, no 12 V for it, or nothing to read it with ends the recording | [`BACKUP_PLAN.md`](BACKUP_PLAN.md), H1 |
 
 ## Software (for the agent, no rig needed)
 

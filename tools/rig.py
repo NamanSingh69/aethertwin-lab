@@ -9,6 +9,8 @@ Usage (from the repository root; `python` is the repo venv, `.venv\\Scripts\\pyt
     python tools/rig.py status                       # one screen of health: node, power, LiDAR link, camera, disks, commit
     python tools/rig.py push [--rebuild]             # committed HEAD -> Pi:~/aethertwin/src; says if native/ changed
     python tools/rig.py node start|stop|restart [--live]   # bring-up mode by default; --live needs a measured calibration
+    python tools/rig.py node restart --no-camera     # camera or its cable missing: LiDAR and IMU only, until --camera or --live
+    python tools/rig.py use ADDRESS|127.0.0.1|pi     # another computer (or this laptop) as the capture node instead of the Pi
     python tools/rig.py node log [-n 20] [--raw] [--follow]
     python tools/rig.py check [--seconds 20] [--only l2|gemini] [--stop-node]   # pi_device_check, JSON -> reports/hardware/pi/
     python tools/rig.py record NAME --duration 60 [--motion stationary|mobile] [--live] [--quiet]   # record_raw on the laptop
@@ -44,7 +46,7 @@ Conventions it enforces:
 Recordings go to ~/aethertwin_rec/NAME unless --rec-root (or "rec_root" in .local/rig.json) says otherwise.
 """
 from __future__ import annotations
-import argparse,ipaddress,json,os,re,shlex,shutil,subprocess,sys,time
+import argparse,ipaddress,json,os,re,shlex,shutil,socket,subprocess,sys,time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime,timezone
@@ -82,19 +84,30 @@ class NodeState:
     @property
     def bringup(self):return None if not self.procs else '--bringup' in self.procs[0][1]
     @property
+    def camera(self):return not (self.procs and '--no-camera' in self.procs[0][1])
+    @property
     def mode(self):return {True:'bring-up',False:'LIVE',None:'mode not known yet'}[self.bringup]
 
 
-def service_defaults(text,live):
-    """/etc/default/aethertwin-capture with --bringup added to (bring-up) or removed from (live) AETHERTWIN_CAPTURE_ARGS; other lines and flags kept."""
-    out=[];seen=False
+def service_defaults(text,live,camera=True,own=False):
+    """/etc/default/aethertwin-capture with --bringup added to (bring-up) or removed from (live) AETHERTWIN_CAPTURE_ARGS, and
+    --no-camera and --own-reader there only when asked for; other lines and flags kept."""
+    out=[];seen=False;mode=([] if live else ['--bringup'])+([] if camera else ['--no-camera'])+(['--own-reader'] if own else [])
     for line in text.splitlines():
         if line.startswith('AETHERTWIN_CAPTURE_ARGS='):
-            seen=True;flags=[f for f in line.split('=',1)[1].strip().strip('"\'').split() if f!='--bringup']
-            line='AETHERTWIN_CAPTURE_ARGS='+' '.join(flags+([] if live else ['--bringup']))
+            seen=True;flags=[f for f in line.split('=',1)[1].strip().strip('"\'').split() if f not in ('--bringup','--no-camera','--own-reader')]
+            line='AETHERTWIN_CAPTURE_ARGS='+' '.join(flags+mode)
         out.append(line)
-    if not seen:out.append('AETHERTWIN_CAPTURE_ARGS='+('' if live else '--bringup'))
+    if not seen:out.append('AETHERTWIN_CAPTURE_ARGS='+' '.join(mode))
     return '\n'.join(out)+'\n'
+
+
+def node_identity(host,port,key_file,timeout=5.):
+    """What the capture node at this address says it is. It takes the node's one connection: never call it during a recording."""
+    from ingestion import raw_transport as rt
+    sock=rt.connect(host,port,timeout)
+    try:return rt.client_handshake(rt.Channel(sock),rt.load_key(key_file),timeout)
+    finally:sock.close()
 
 
 def repr_single(text):
@@ -180,6 +193,8 @@ def summarize_log(lines):
         if dt>0 and sent>=0:text+=f' at {sent/dt/1e6:.2f} MB/s'
     text+=(f"; imu {o.get('imu_samples')} (dropped {o.get('imu_dropped')}), clouds {o.get('clouds')} (dropped {o.get('clouds_dropped')}), "
            f"camera {o.get('camera_frames')} (dropped {o.get('camera_dropped')})")
+    if r:=s.get('l2_reader'):
+        h=r.get('sensor') or {};text+=f"; L2 lines {r.get('lines')} (missing {r.get('missing')}, damaged {r.get('damaged')}, restarts {r.get('sensor_restarts')}, out of order {r.get('out_of_order')}), motors {h.get('up_period')}/{h.get('down_period')}, APD {h.get('apd_temperature')}, dirt {h.get('dirty_index')}"
     if d.get('faults'):text+=f"; FAULTS {d['faults']}"
     if s.get('last_error'):text+=f"; last error: {s['last_error']}"
     return text
@@ -253,7 +268,11 @@ class Rig:
         if not pi:raise SystemExit('No Pi known yet: run `python tools/rig.py find` (or pass --pi user@host)')
         return pi
     @property
-    def host(self):return self.pi.rsplit('@',1)[-1]
+    def node(self):
+        """Address of another computer standing in for the Pi (`rig.py use`), or None. There is no login to it."""
+        return None if self._pi else self.load_state().get('node')
+    @property
+    def host(self):return self.node or self.pi.rsplit('@',1)[-1]
     @property
     def rec_root(self):return Path(self._rec_root or self.load_state().get('rec_root') or REC_ROOT)
     def ssh_options(self,timeout=6):
@@ -270,6 +289,44 @@ class Rig:
         self.out('$ '+subprocess.list2cmdline([str(c) for c in cmd]));return self.run([str(c) for c in cmd],**kw)
     def git(self,*args):return self.run(['git','-C',str(self.root),*args],timeout=60)
     def fail(self,message,code=1):self.out(message);return code
+
+    # ---- another computer in place of the Pi
+    def use(self,host):
+        if host=='pi':
+            state=self.load_state();state.pop('node',None);self.state_path.parent.mkdir(parents=True,exist_ok=True)
+            self.state_path.write_text(json.dumps(state,indent=2)+'\n',encoding='utf-8');self.out('Back to the Pi');return 0
+        try:ip=ipaddress.ip_address(host)
+        except ValueError:return self.fail(f'{host!r} is not an address: give the one that computer has on the hotspot, 127.0.0.1 for this laptop, or `pi`',2)
+        if ip.version!=4 or not (ip.is_private or ip.is_loopback) or ip.is_unspecified:return self.fail(f'{host} is not an address inside the lab network',2)
+        self.save_state(node=str(ip));self.out(f'The capture node is now the computer at {ip}, not the Pi (`rig.py use pi` goes back)');self.explain();return 0
+    def client_address(self):
+        """This laptop's address as that computer sees it."""
+        ip=ipaddress.ip_address(self.node);net=ipaddress.ip_network(SUBNET)
+        if ip.is_loopback:return self.node
+        if ip in net:return str(net.network_address+1)
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:s.connect((self.node,9));return s.getsockname()[0]  # sends nothing
+    def explain(self,live=False):
+        mode='' if live else ' --bringup --no-camera';here=ipaddress.ip_address(self.node).is_loopback  # a stand-in has no camera library
+        self.out('In a second window here, start (Ctrl+C stops it):' if here else 'On that computer, in its copy of this repository, start (Ctrl+C stops it):')
+        self.out(f'  {".venv/Scripts/python.exe".replace("/",chr(92)) if here else "python"} -m ingestion.capture_node --config {self.config} --bind {self.node} --allow {self.client_address()} --status-interval 5{mode}')
+        self.out('It needs the same key file as this laptop, and its network port to the L2 at 192.168.1.2 (docs/BACKUP_PLAN.md)')
+    def identity(self,host):
+        from core.configuration import load_config
+        live=load_config(str(self.root/self.config))['live'];key=Path(live['capture_key_file']).expanduser()
+        return node_identity(host,int(live['capture_port']),key if key.is_absolute() else self.root/key)
+    def other_node(self,live,camera=None,restart=False):
+        """0 if the other computer's node answers in the wanted mode; otherwise what to type there."""
+        try:devices=self.identity(self.node).get('devices') or {}
+        except Exception as exc:
+            self.out(f'No capture node answers at {self.node} ({type(exc).__name__}: {exc})');self.explain(live);return 2
+        if devices.get('failed'):return self.fail(f"The node at {self.node} answers but could not open its devices: {devices.get('error')}",2)
+        bringup=bool(devices.get('bringup'));has=devices.get('camera') is not None
+        if bringup==live or has and camera is False:
+            self.explain(live);return self.fail(f"The node at {self.node} runs in {'bring-up' if bringup else 'LIVE'} mode {'with' if has else 'without'} a camera: stop it there and start it as shown for {'LIVE' if live else 'bring-up'} mode",2)
+        self.out(f"The node at {self.node} answers: {'bring-up' if bringup else 'LIVE'} mode, {'camera' if has else 'NO camera, LiDAR only'}")
+        if restart:self.out('To restart it: Ctrl+C in its window, then the same command again')
+        return 0
+    def only_pi(self,what,code=0):self.out(f'{what}: NOT done. Only the Pi has this, and the node is now the computer at {self.node} (`rig.py use pi` goes back to the Pi)');return code
 
     # ---- find
     def find(self,user=USER,subnet=SUBNET):
@@ -290,7 +347,7 @@ class Rig:
         if not good:return self.fail('No candidate accepted the key: check the user name (--user) and that the key is installed on the Pi')
         (ip,mac),words=good[0];pi=f'{user}@{ip}'
         if len(good)>1:self.out(f'Several hosts accept the key: using {pi}; pass --pi to choose another')
-        self.save_state(pi=pi,hostname=words[0],mac=mac,found_utc=datetime.now(timezone.utc).isoformat(timespec='seconds'))
+        self.save_state(node=None,pi=pi,hostname=words[0],mac=mac,found_utc=datetime.now(timezone.utc).isoformat(timespec='seconds'))
         self.out(f"Pi: {pi} (hostname {words[0]}, source {words[1][:12] if len(words)>1 else '?'}); saved to {self.state_path}");return 0
 
     # ---- node
@@ -307,8 +364,8 @@ class Rig:
             if k=='proc' and v.strip():procs.append(tuple(v.strip().split(' ',1)) if ' ' in v.strip() else (v.strip(),''))
             elif k:values[k]=v.strip()
         return NodeState(values.get('enabled')=='enabled',values.get('active',''),values.get('pid',''),tuple(procs))
-    def start_command(self,live=False):
-        return f"setsid ~/aethertwin/start_node.sh --config {shlex.quote(self.config)}{'' if live else ' --bringup'} --status-interval 5 >/dev/null 2>&1 < /dev/null &"
+    def start_command(self,live=False,camera=True,own=False):
+        return f"setsid ~/aethertwin/start_node.sh --config {shlex.quote(self.config)}{'' if live else ' --bringup'}{'' if camera else ' --no-camera'}{' --own-reader' if own else ''} --status-interval 5 >/dev/null 2>&1 < /dev/null &"
     def calibration_problem(self):
         rel=calibration_path(self.root,self.config);path=self.root/rel
         advice='Stay in bring-up mode (drop --live) until a calibration is measured and copied to both ends'
@@ -316,31 +373,49 @@ class Rig:
         try:measured=json.loads(path.read_text(encoding='utf-8')).get('measured') is True
         except (OSError,ValueError) as exc:return f'Refusing --live: {rel} is unreadable ({exc}). {advice}.'
         if not measured:return f'Refusing --live: {rel} is not a measured calibration ("measured" is not true). {advice}.'
+        if self.node:return None
         if self.ssh(f'test -f {SRC}/{shlex.quote(rel)}',timeout=20).code!=0:return f'Refusing --live: {rel} is missing on the Pi; copy it with deployment/lab/lab_sync.sh push-secret {rel}.'
         return None
-    def node_start(self,live=False,wait=30.,restart=False):
+    def node_start(self,live=False,wait=30.,restart=False,camera=None,own=False):
+        """camera: False = it is missing, remembered for every later start; True = look for it again; None = as remembered.
+        Forgotten only when a start with the camera has worked: a refused --live must not send the next start after it."""
+        if live and camera is False:return self.fail('Refusing --live with --no-camera: the calibrated mode needs the camera. Without it, drop --live (LiDAR-only path)',2)
+        missing=bool(self.load_state().get('no_camera'));wanted=live or (not missing if camera is None else camera)
+        if camera is False:
+            if not self.node and not restart and (s:=self.node_state()).procs and s.camera and not s.service:return self.fail('The node runs with its camera: `node restart --no-camera` changes that',2)
+            self.save_state(no_camera=True)
+        elif not wanted:self.out('WITHOUT the camera, as set before: `rig.py node restart --camera` looks for it again')
+        code=self._node_start(live,wait,restart,wanted,own)
+        if code==0 and wanted and missing:self.save_state(no_camera=False)
+        return code
+    def _node_start(self,live,wait,restart,camera,own):
+        if self.node:
+            if live and (problem:=self.calibration_problem()):return self.fail(problem,2)
+            return self.other_node(live,camera,restart)
         state=self.node_state()
         if live and (problem:=self.calibration_problem()):return self.fail(problem,2)
-        if state.service:return self.service_start(state,live,restart)
+        if state.service:return self.service_start(state,live,restart,camera=camera,own=own)
         if state.running:
+            if not restart and camera and not state.camera:return self.fail('The node runs WITHOUT the camera: `node restart --camera` changes that',2)
             if not restart:self.out(f'Node already running (pid {state.procs[0][0]}, {state.mode} mode); use `node restart` to change it');return 0
             if code:=self.node_stop():return code
         self.ssh(f'[ -s {LOG} ] && cp {LOG} ~/aethertwin/evidence/capture_node_$(date -u +%Y%m%dT%H%M%SZ).log; true',timeout=20,
                  label='<keep the previous node log as evidence/capture_node_UTC.log>')
-        r=self.ssh(self.start_command(live),timeout=30)
+        r=self.ssh(self.start_command(live,camera,own),timeout=30)
         if r.code!=0:return self.fail(f'Start failed: {r.err.strip() or "exit "+str(r.code)}')
         probe=f"pgrep -f '{NODE_PATTERN}' >/dev/null && echo running || echo stopped; tail -n 5 {LOG} 2>/dev/null"
         for _ in range(max(1,int(wait/2))):
             self.sleep(2.);r=self.ssh(probe,timeout=20,quiet=True);lines=r.out.strip().splitlines()
             alive=bool(lines) and lines[0]=='running';text=summarize_log(lines[1:])
             if not alive:return self.fail(f'Node exited: {text} (python tools/rig.py node log)')
+            if '"event": "device_open_failed"' in r.out:return self.fail(f'A sensor did not open, the node will stop: {text} (camera missing: `node restart --no-camera`)')
             if '"event": "listening"' in r.out or '"event": "status"' in r.out:
                 self.out(f"Node running in {'live' if live else 'bring-up'} mode: {text}");return 0
         self.out(f'Node running but not listening yet after {wait:.0f} s: {text}');return 0
-    def service_start(self,state,live,restart=False,wait=60.):
+    def service_start(self,state,live,restart=False,wait=60.,camera=True,own=False):
         """Set the mode in the defaults file, then systemctl start/restart --no-block and poll for the listening event."""
         before=self.ssh(f'cat {SERVICE_DEFAULTS} 2>/dev/null',timeout=20).out
-        after=service_defaults(before,live);changed=after.strip()!=before.strip()
+        after=service_defaults(before,live,camera,own);changed=after.strip()!=before.strip()
         self.out(f'{SERVICE_DEFAULTS} before:');[self.out('  '+line) for line in before.splitlines() or ['(missing)']]
         if changed:
             lines=after.splitlines()
@@ -366,9 +441,10 @@ class Rig:
             if active=='inactive' and job:text=f'start job {job} queued (waiting for time-sync.target?)'
             if active=='active' and start_healthy(r.out):
                 self.out(f"Service active in {'live' if live else 'bring-up'} mode: {text}");return 0
-            if '"event": "device_open_failed"' in r.out:text='devices failed to open; the node exits and systemd retries in ~3 s (seen on the rig after a quick restart)'
+            if '"event": "device_open_failed"' in r.out:text='devices failed to open; the node exits and systemd retries in ~3 s (seen on the rig after a quick restart). Camera missing or dead? node restart --no-camera'
         return self.fail(f"Service {active} but no listening event after {wait:.0f} s (time-sync.target can hold the start): {text}")
     def node_stop(self,wait=15.):
+        if self.node:self.out(f'Press Ctrl+C in the node window of the computer at {self.node}');return 0
         state=self.node_state()
         if state.service:
             if not state.running:self.out(f'Service {state.active or "inactive"}: nothing to stop');return 0
@@ -384,6 +460,7 @@ class Rig:
             if not self.node_state().running:self.out('Node stopped');return 0
         return self.fail(f'Node still running after {wait:.0f} s (python tools/rig.py node log)')
     def node_log(self,lines=20,raw=False,follow=False):
+        if self.node:return self.only_pi('Node log (it is in the node window there)')
         service=self.node_state().service;n=int(lines)
         if follow:
             remote=f'{JOURNAL} -n {n} -f | grep --line-buffered -v \'\\[UDPHandler\\]\'' if service else f'tail -n {n} -F {LOG}'
@@ -413,6 +490,7 @@ class Rig:
                 f"if [ \"$(timeout 5 systemctl is-enabled {SERVICE} 2>/dev/null)\" = enabled ]; then {JOURNAL} -n 200 | grep '^{{' | tail -n 3; "
                 f"else tail -n 3 {LOG} 2>/dev/null; fi | sed 's/^/log=/'")
     def status(self):
+        if self.node:return self.only_pi('Rig status (the node window there prints its rates every 5 s)')
         r=self.ssh(self.status_script(),timeout=30,label='<health script: node, vcgencmd, eth0, USB 2bc5, df, log tail>')
         rows=[('Pi',self.pi)]
         if r.code!=0:
@@ -438,7 +516,7 @@ class Rig:
                ('temperature',values.get('temp','').replace('temp=','') or 'n/a'),
                ('LiDAR link',f"eth0 carrier {'up' if values.get('carrier')=='1' else 'DOWN'}{', '+values['eth_speed']+' Mb/s' if values.get('eth_speed','').isdigit() else ''}"
                              f", ping {lidar_ip(self.root,self.config)} {values.get('lidar_ping','?')}")]
-        rows.append(('camera','; '.join(f"{c.split('|')[0] or 'Orbbec'} on {usb_speed(c.split('|')[-1])}" for c in cameras) or 'NO Orbbec (2bc5) device on USB'))
+        rows.append(('camera',('SWITCHED OFF in the node (`node restart --camera` uses it again); ' if '--no-camera' in node else '')+('; '.join(f"{c.split('|')[0] or 'Orbbec'} on {usb_speed(c.split('|')[-1])}" for c in cameras) or 'NO Orbbec (2bc5) device on USB')))
         disk=values.get('disk','').split()
         rows.append(('Pi disk',f"{int(disk[3])/1024**2:.1f} GB free of {int(disk[1])/1024**2:.1f} GB" if len(disk)>=4 and disk[3].isdigit() else 'n/a'))
         target=self.rec_root
@@ -464,6 +542,7 @@ class Rig:
         r=self.git('diff','--name-only',old,head,'--','native/')
         return None if r.code!=0 else bool(r.out.strip())
     def push(self,rebuild=False):
+        if self.node:return self.only_pi('Push')
         head=self.git('rev-parse','HEAD').out.strip()
         if not head:return self.fail('Not a git checkout here')
         if self.git('status','--porcelain','--untracked-files=no').out.strip():self.out(f'Note: uncommitted changes are NOT sent; shipping {head[:12]}')
@@ -487,6 +566,7 @@ class Rig:
     # ---- check
     def check(self,seconds=20.,only=None,stop_node=False):
         """The devices are exclusive: with --stop-node a running node is stopped first and started again afterwards in the same mode."""
+        if self.node:return self.only_pi('Device check (record 60 s and run recording_qa instead)')
         state=self.node_state()
         if not state.running:return self.device_check(seconds,only)
         if not stop_node:return self.fail('The node holds the L2 and the camera: pass --stop-node (it is started again afterwards in the same mode)',2)
@@ -496,7 +576,7 @@ class Rig:
         try:code=self.device_check(seconds,only)
         finally:
             self.out(f"Starting the node again in {state.mode} mode")
-            again=self.node_start(live)
+            again=self.node_start(live,camera=state.camera)
         return code or again
     def device_check(self,seconds,only):
         name=f"device_check_{only or 'all'}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
@@ -517,11 +597,16 @@ class Rig:
         out=self.rec_root/name
         if out.exists() and any(out.iterdir()):return self.fail(f'{out} exists and is not empty; choose a new name',2)
         if live and (problem:=self.calibration_problem()):return self.fail(problem,2)
-        state=self.node_state()  # a running node (service or not) is reused, never doubled
+        # A running node (service or not) is reused, never doubled.
+        if self.node:
+            if code:=self.other_node(live):return code
+            state=NodeState(procs=(('-','' if live else '--bringup'),))
+        else:state=self.node_state()
         if state.running and state.bringup is None:return self.fail(f'The node is {state.active or "starting"}; wait for it (python tools/rig.py status)',2)
         if state.running and state.bringup==live:
             return self.fail(f"The node runs in {state.mode} mode; restart it: python tools/rig.py node restart{' --live' if live else ''}",2)
-        if state.running:self.out(f"Using the running node (pid {state.procs[0][0]}, {state.mode} mode{', systemd service' if state.service else ''})")
+        if self.node:pass
+        elif state.running:self.out(f"Using the running node (pid {state.procs[0][0]}, {state.mode} mode{', systemd service' if state.service else ''}{'' if state.camera else ', NO CAMERA'})")
         elif self.node_start(live)!=0:return 1
         cmd=[sys.executable,self.root/'tools'/'record_raw.py','--config',self.root/self.config,*([] if live else ['--bringup']),
              '--capture-host',self.host,'--duration',f'{duration:g}','--motion',motion,*(['--quiet'] if quiet else []),'--output',out]
@@ -535,6 +620,7 @@ class Rig:
 
     # ---- evidence
     def evidence(self,force=False):
+        if self.node:return self.only_pi('Evidence')
         r=self.ssh(f'ls -1p ~/{EVIDENCE_REMOTE}',timeout=30)
         if r.code!=0:return self.fail(f'Cannot list the Pi evidence: {r.err.strip()}')
         names=[n.strip() for n in r.out.splitlines() if n.strip() and not n.strip().endswith('/')]
@@ -549,6 +635,7 @@ class Rig:
 
     # ---- shutdown
     def shutdown(self,yes=False):
+        if self.node:return self.only_pi('Shutdown of the Pi, which may still be running',2)
         if not yes:
             running=self.node_state().running
             prompt=f"Shut down {self.pi} now?{' The capture node is running and any recording from it stops.' if running else ''} [y/N] "
@@ -567,10 +654,16 @@ def build_parser():
     p.add_argument('--key',type=Path,default=KEY,help='SSH private key (used key-only, never with a password)')
     sub=p.add_subparsers(dest='command',required=True)
     f=sub.add_parser('find',help='Locate the Pi on the hotspot and remember it');f.add_argument('--user',default=USER);f.add_argument('--subnet',default=SUBNET)
+    us=sub.add_parser('use',help='Use another computer as the capture node (backup for the Pi), or `pi` to go back')
+    us.add_argument('host',help='Its address on the hotspot, 127.0.0.1 for this laptop, or pi')
     s=sub.add_parser('status',help='One screen of rig health');s.add_argument('--rec-root',type=Path)
     pu=sub.add_parser('push',help='Copy the committed HEAD to the Pi');pu.add_argument('--rebuild',action='store_true',help='Then rebuild the native module on the Pi')
     n=sub.add_parser('node',help='Start, stop, restart the capture node or show its log');n.add_argument('action',choices=['start','stop','restart','log'])
     n.add_argument('--live',action='store_true',help='Drop --bringup (refused without a measured calibration)')
+    n.add_argument('--own-reader',action='store_true',help='Read the L2 with our own reader: `node log` then shows lost lines and the sensor\'s health')
+    c=n.add_mutually_exclusive_group()
+    c.add_argument('--no-camera',action='store_true',help='The camera or its cable is missing: LiDAR and IMU only, also at every later start')
+    c.add_argument('--camera',action='store_true',help='Look for the camera again after --no-camera')
     n.add_argument('-n','--lines',type=int,default=20);n.add_argument('--raw',action='store_true');n.add_argument('--follow',action='store_true')
     c=sub.add_parser('check',help='pi_device_check on the Pi, report pulled into reports/hardware/pi/');c.add_argument('--seconds',type=float,default=20.)
     c.add_argument('--only',choices=['l2','gemini']);c.add_argument('--stop-node',action='store_true',help='Stop a running node first, start it again afterwards (same mode)')
@@ -587,12 +680,13 @@ def main(argv=None,**rig_options):
     args=build_parser().parse_args(argv)
     rig=Rig(args.pi,key=args.key,config=args.config,evidence=getattr(args,'dest',None),rec_root=getattr(args,'rec_root',None),**rig_options)
     if args.command=='find':return rig.find(args.user,args.subnet)
+    if args.command=='use':return rig.use(args.host)
     if args.command=='status':return rig.status()
     if args.command=='push':return rig.push(args.rebuild)
     if args.command=='node':
-        if args.action=='start':return rig.node_start(args.live)
+        if args.action=='start':return rig.node_start(args.live,camera=False if args.no_camera else True if args.camera else None,own=args.own_reader)
         if args.action=='stop':return rig.node_stop()
-        if args.action=='restart':return rig.node_start(args.live,restart=True)
+        if args.action=='restart':return rig.node_start(args.live,restart=True,camera=False if args.no_camera else True if args.camera else None,own=args.own_reader)
         return rig.node_log(args.lines,args.raw,args.follow)
     if args.command=='check':return rig.check(args.seconds,args.only,args.stop_node)
     if args.command=='record':return rig.record(args.name,args.duration,args.motion,args.live,args.quiet)

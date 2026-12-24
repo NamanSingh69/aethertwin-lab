@@ -70,3 +70,56 @@ def test_pdf_is_a4_at_true_scale_with_a_check_bar_and_detectable_markers(tmp_pat
 
 def test_command_writes_the_pages(tmp_path):
     assert cb.main(['--output',str(tmp_path/'b.pdf')])==0 and (tmp_path/'b.pdf').stat().st_size>2000
+
+
+def test_the_carton_preset_is_a_smaller_board_and_as_built_values_are_read_against_it(tmp_path):
+    carton=cb.load_geometry(None,'carton')
+    assert carton==cb.PRESETS['carton'] and cb.load_geometry(None,'standard')==cb.BoardGeometry()
+    assert carton.width<1. and carton.height<.8 and carton.marker_size<.15
+    path=tmp_path/'board.json';x,y=carton.holes[0]
+    path.write_text(json.dumps({'holes_mm':[[1000*a+2,1000*b] for a,b in carton.holes],'width_mm':1000*carton.width+10}))
+    built=cb.load_geometry(path,'carton')
+    assert built.holes[0]==pytest.approx((x+.002,y)) and built.markers==carton.markers and built.marker_size==carton.marker_size
+    with pytest.raises(ValueError):cb.load_geometry(path)  # the preset forgotten: these are not the big board's holes
+    with pytest.raises(ValueError,match='unknown board preset'):cb.load_geometry(None,'shoebox')
+
+
+@pytest.mark.parametrize('name',sorted(cb.PRESETS))
+def test_every_preset_fits_on_its_board_and_on_a4(name):
+    g=cb.PRESETS[name];half=g.marker_size/2+cb.MARKER_QUIET  # the paper square that is glued on
+    assert 2*half<=.2 and g.hole_radius<=.1  # both print on one A4 sheet
+    for mx,my in g.markers:
+        assert abs(mx)+half<=g.width/2 and abs(my)+half<=g.height/2
+        for hx,hy in g.holes:
+            assert np.hypot(max(abs(mx-hx)-half,0),max(abs(my-hy)-half,0))>=g.hole_radius+.015
+    for hx,hy in g.holes:assert g.width/2-abs(hx)-g.hole_radius>=.05 and g.height/2-abs(hy)-g.hole_radius>=.05
+    assert abs(g.holes[0][0]-g.holes[1][0])-2*g.hole_radius>=.04 and abs(g.holes[0][1]-g.holes[3][1])-2*g.hole_radius>=.04
+
+
+def test_the_carton_pages_print_its_own_sizes(tmp_path):
+    carton=cb.PRESETS['carton'];out=tmp_path/'carton.pdf'
+    assert cb.main(['--preset','carton','--output',str(out)])==0
+    sheets=pages(out.read_bytes());assert len(sheets)==6
+    for index,(_,stream) in enumerate(sheets[:4]):
+        cells=[tuple(map(float,m)) for m in re.findall(r'^([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re f$',stream,re.M)]
+        width=max(x+w for x,y,w,h in cells)-min(x for x,y,w,h in cells)
+        assert width==pytest.approx(1000*carton.marker_size,abs=.01)
+        cut=1000*(carton.marker_size+2*cb.MARKER_QUIET);square=re.search(r'([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re S',stream)
+        assert float(square.group(3))==pytest.approx(cut) and float(square.group(1))>=5 and f'dashed square' in stream
+        x,y=(1000*v for v in carton.markers[index]);assert f'x {x:+.0f} mm, y {y:+.0f} mm' in stream
+    radius=float(re.search(r'%hole [\d.]+ [\d.]+ ([\d.]+)\n',sheets[4][1]).group(1));assert radius==pytest.approx(1000*carton.hole_radius)
+    distance,across,down=cb.marker_to_hole_mm(carton)
+    assert f'{distance:.0f} mm \\({across:.0f} across, {down:.0f} down\\)' in sheets[5][1]  # parentheses are escaped in a PDF
+    assert f'Board {1000*carton.width:.0f} x {1000*carton.height:.0f} mm' in sheets[5][1]
+
+
+def test_the_big_boards_marker_to_hole_spacing_is_the_documented_one():
+    np.testing.assert_allclose(cb.marker_to_hole_mm(cb.BoardGeometry()),[271.0,215,165],atol=.02)
+
+
+def test_plane_axes_are_the_old_ones_to_the_last_bit_without_the_huge_matrix():
+    import numpy as np
+    from tools.extract_calibration_targets import row_axes
+    rng=np.random.default_rng(3)
+    for n in (1,2,3,4,50,900):
+        x=rng.normal(size=(n,3))*[.5,.4,.01];x-=x.mean(0);np.testing.assert_array_equal(row_axes(x),np.linalg.svd(x)[2])

@@ -5,9 +5,11 @@ slanted scan lines over elevations 0-90 degrees only, accumulated for the hold t
 to a coarser azimuth grid (repeating lines, about 2 cm apart at 2 m) as the sparse case. Range noise is Gaussian along
 the ray, the foam board has a thickness (rays can strike a hole's inner wall), and part of the returns at a hole rim are
 "mixed pixels" at a random range between board and background. Behind the board: a wall, shelves and boxes. The camera
-is the Gemini 336L at 640x400 with the factory intrinsics, JPEG colour. The real L2's pattern, range bias, intensity
+is the Gemini 336L at 640x400 with the factory intrinsics, JPEG colour. For a cardboard board: `bow` bends it across its
+width, `rough` makes the hole edges ragged, `lost` drops returns from its face and `face` is its grey level. The real L2's pattern, range bias, intensity
 dependence and mixed-pixel behaviour have NOT been measured: nothing here is evidence about the sensors.
 """
+from dataclasses import replace
 import numpy as np
 import pytest
 
@@ -45,12 +47,12 @@ def cast(dirs,boxes):
     return t
 
 
-def as_built(rng,error=.002):
+def as_built(rng,error=.002,nominal=None):
     """A board as cut and glued: every centre moved `error` metres in a random direction, radius off by up to `error`."""
-    nominal=cb.BoardGeometry()
+    nominal=nominal or cb.BoardGeometry()
     def move(points):
         angle=rng.uniform(0,2*np.pi,4);return tuple((float(x+error*np.cos(a)),float(y+error*np.sin(a))) for (x,y),a in zip(points,angle))
-    return cb.BoardGeometry(holes=move(nominal.holes),markers=move(nominal.markers),hole_radius=float(nominal.hole_radius+rng.uniform(-error,error)))
+    return replace(nominal,holes=move(nominal.holes),markers=move(nominal.markers),hole_radius=float(nominal.hole_radius+rng.uniform(-error,error)))
 
 
 def in_view(R,t,geometry,margin=4):
@@ -70,11 +72,11 @@ def board_placement(distance,bearing,yaw,tilt,lift,T,geometry,roll=0.):
     return R,centre
 
 
-def random_poses(rng,count,T,geometry,distances=(1.4,3.)):
+def random_poses(rng,count,T,geometry,distances=(1.4,3.),bearing=24.):
     """Board placements that keep all markers and holes in the image (the camera limits how near the board can be)."""
     poses=[];R_cl=T[:3,:3].T
     while len(poses)<count:
-        pose=(rng.uniform(*distances),rng.uniform(-24,24),rng.uniform(-35,35),rng.uniform(-12,15),rng.uniform(.02,.12))
+        pose=(rng.uniform(*distances),rng.uniform(-bearing,bearing),rng.uniform(-35,35),rng.uniform(-12,15),rng.uniform(.02,.12))
         R,c=board_placement(*pose,T,geometry)
         if in_view(R_cl@R,R_cl@(c-T[:3,3]),geometry):poses.append(pose)
     return poses
@@ -93,37 +95,66 @@ def clutter(R,centre,rng,depth=None):
     return boxes
 
 
-def lidar_cloud(R,centre,boxes,geometry,rng,*,noise=.01,line_step_deg=None,seconds=HOLD_S,mixed=.5,front=()):
+def lidar_cloud(R,centre,boxes,geometry,rng,*,noise=.01,line_step_deg=None,seconds=HOLD_S,mixed=.5,front=(),bow=0.,rough=None,lost=0.,
+                thickness=THICKNESS):
     """(N,3) accumulated points of one hold around the board. `front`: extra boxes (occluders)."""
     distance=np.linalg.norm(centre)
     dirs=l2_directions(rng,seconds,line_step_deg,toward=centre,window_deg=np.degrees(np.arctan(1./max(.6,np.hypot(*centre[:2])))) )
     dirs=dirs[dirs@(centre/distance)>np.cos(np.arctan(.95/distance))]
-    background=cast(dirs,boxes);n=R[:,2];denom=dirs@n;tf=(centre@n)/denom;local=(dirs*tf[:,None]-centre)@R
-    holes=np.array(geometry.holes);gap=np.min(np.linalg.norm(local[:,None,:2]-holes[None],axis=2),axis=1)
+    background=cast(dirs,boxes);denom=dirs@R[:,2];tf,local=hit_board(dirs,centre,R,geometry,bow)
+    gap=clearance(local[:,0],local[:,1],geometry,rough)
     inside=(np.abs(local[:,0])<=geometry.width/2)&(np.abs(local[:,1])<=geometry.height/2)&(tf>0)
-    on_front=inside&(gap>geometry.hole_radius)
-    tb=tf+THICKNESS/denom;back=(dirs*tb[:,None]-centre)@R
-    in_wall=inside&~on_front&(np.min(np.linalg.norm(back[:,None,:2]-holes[None],axis=2),axis=1)>geometry.hole_radius)
+    on_front=inside&(gap>0)
+    tb=tf+thickness/denom;back=(dirs*tb[:,None]-centre)@R
+    in_wall=inside&~on_front&(clearance(back[:,0],back[:,1],geometry,rough)>0)
     t=background.copy();hit=on_front&(tf<background);t[hit]=tf[hit]
     wall=in_wall&(tf<background);t[wall]=(tf[wall]+tb[wall])/2
-    rim=inside&(np.abs(gap-geometry.hole_radius)<.004)&(rng.random(len(dirs))<mixed)&(tf<background)
+    rim=inside&(np.abs(gap)<.004)&(rng.random(len(dirs))<mixed)&(tf<background)
     t[rim]=rng.uniform(tf[rim],np.minimum(background[rim],tf[rim]+1.))
     if len(front):t=np.minimum(t,cast(dirs,list(front)))
     t=t+rng.normal(0,noise,len(t))
+    if lost:keep=~((hit|wall)&(rng.random(len(t))<lost));dirs,t=dirs[keep],t[keep]
     return (dirs*t[:,None]).astype(np.float32)
 
 
-def render(R,t,geometry,background,blur=.6):
+def surface(x,geometry,bow):
+    """How far into the board (away from the rig) the face sits at x: a bend across the width, `bow` metres at the middle."""
+    return bow*(1-np.minimum((2*np.asarray(x)/geometry.width)**2,1.))
+
+
+def ragged(rng,amplitude,points=36):
+    """Four hand-cut holes: how far each edge is off the circle every 10 degrees, up to `amplitude` metres either way."""
+    return rng.uniform(-amplitude,amplitude,(4,points))
+
+
+def clearance(x,y,geometry,rough=None):
+    """Distance from (x,y) on the board to the nearest hole edge; negative inside a hole."""
+    out=np.full(np.shape(x),np.inf)
+    for i,(hx,hy) in enumerate(geometry.holes):
+        radius=geometry.hole_radius
+        if rough is not None:radius=radius+np.interp(np.arctan2(y-hy,x-hx),np.linspace(-np.pi,np.pi,rough.shape[1],endpoint=False),rough[i],period=2*np.pi)
+        out=np.minimum(out,np.hypot(x-hx,y-hy)-radius)
+    return out
+
+
+def hit_board(dirs,origin,R,geometry,bow):
+    """(range along each ray to the face of the board at `origin` with axes R, the board x,y it lands on)."""
+    n=R[:,2];denom=dirs@n;s=(origin@n)/denom
+    for _ in range(3 if bow else 0):s=(origin@n+surface((dirs*s[:,None]-origin)@R[:,0],geometry,bow))/denom
+    return s,(dirs*s[:,None]-origin)@R
+
+
+def render(R,t,geometry,background,blur=.6,*,bow=0.,rough=None,face=195.):
     """Grey image of the board (pose R,t in the camera frame): white face, black markers, holes showing the background."""
-    d,ss=camera_rays();n=R[:,2];s=(n@t)/(d@n);local=(d*s[:,None]-t)@R;x,y=local[:,0],local[:,1]
-    g=np.full(len(d),np.nan);face=(np.abs(x)<=geometry.width/2)&(np.abs(y)<=geometry.height/2)&(s>0);g[face]=195.
-    for hx,hy in geometry.holes:g[face&((x-hx)**2+(y-hy)**2<geometry.hole_radius**2)]=np.nan
+    d,ss=camera_rays();s,local=hit_board(d,t,R,geometry,bow);x,y=local[:,0],local[:,1]
+    g=np.full(len(d),np.nan);board=(np.abs(x)<=geometry.width/2)&(np.abs(y)<=geometry.height/2)&(s>0);g[board]=face
+    g[board&(clearance(x,y,geometry,rough)<0)]=np.nan
     bits={i:cv2.aruco.generateImageMarker(cb.aruco_dictionary(),cb.MARKER_IDS[i],6) for i in range(4)}
     size=geometry.marker_size
     for i,(mx,my) in enumerate(geometry.markers):
-        paper=face&(np.abs(x-mx)<=.085)&(np.abs(y-my)<=.085);g[paper]=215.
+        half=size/2+cb.MARKER_QUIET;paper=board&(np.abs(x-mx)<=half)&(np.abs(y-my)<=half);g[paper]=215.
         u=np.floor((x-mx+size/2)/(size/6)).astype(int);v=np.floor((y-my+size/2)/(size/6)).astype(int)
-        cell=face&(u>=0)&(u<6)&(v>=0)&(v<6);g[cell]=np.where(bits[i][v[cell],u[cell]]<128,25.,215.)
+        cell=board&(u>=0)&(u<6)&(v>=0)&(v<6);g[cell]=np.where(bits[i][v[cell],u[cell]]<128,25.,215.)
     g=g.reshape(H*ss,W*ss)
     g=np.where(np.isnan(g),cv2.resize(background,(W*ss,H*ss),interpolation=cv2.INTER_LINEAR),g)
     return cv2.GaussianBlur(cv2.resize(g.astype(np.float32),(W,H),interpolation=cv2.INTER_AREA),(0,0),blur)
@@ -135,12 +166,13 @@ DARK=.3  # scene brightness in a dim room (sensor noise stays, so contrast drops
 def background_image(rng):return cv2.GaussianBlur(rng.uniform(60,170,(H//8,W//8)).astype(np.float32),(0,0),1.5)
 
 
-def scene(pose,T,geometry,rng,*,roll=0.,blur=.6,light=1.,**cloud_options):
+def scene(pose,T,geometry,rng,*,roll=0.,blur=.6,light=1.,bow=0.,rough=None,face=195.,**cloud_options):
     """One board placement: (rgb photo, cloud, true hole centres in the LiDAR frame, R, centre, boxes)."""
     R,centre=board_placement(*pose,T,geometry,roll);boxes=clutter(R,centre,rng);R_cl=T[:3,:3].T
-    image=photograph(light*render(R_cl@R,R_cl@(centre-T[:3,3]),geometry,background_image(rng),blur),rng)
-    cloud=lidar_cloud(R,centre,boxes,geometry,rng,**cloud_options)
-    return image,cloud,geometry.hole_points()@R.T+centre,R,centre,boxes
+    image=photograph(light*render(R_cl@R,R_cl@(centre-T[:3,3]),geometry,background_image(rng),blur,bow=bow,rough=rough,face=face),rng)
+    cloud=lidar_cloud(R,centre,boxes,geometry,rng,bow=bow,rough=rough,**cloud_options)
+    holes=geometry.hole_points();holes[:,2]=surface(holes[:,0],geometry,bow)
+    return image,cloud,holes@R.T+centre,R,centre,boxes
 
 
 def record_holes(path,T,geometry,poses,rng,*,frames_per_hold=20,true_geometry=None,**cloud_options):

@@ -66,6 +66,11 @@ def same_hold(a,b,mm,deg):
     return np.linalg.norm(a[1]-b[1])*1000<=mm and angle<=deg
 
 
+def row_axes(x):
+    """The right singular vectors of n x 3 rows. Asking for the unused n x n matrix too took a second and 290 MB for 6000 points."""
+    return np.linalg.svd(x,full_matrices=len(x)<3)[2]
+
+
 def fit_plane(points,threshold,iterations,rng,accept=None):
     """RANSAC plane (centre, unit normal, inlier mask) or None; `accept(normal)` filters hypotheses and the refit."""
     best=None
@@ -78,7 +83,7 @@ def fit_plane(points,threshold,iterations,rng,accept=None):
         inliers=np.abs((points-sample[0])@normal)<=threshold
         if best is None or inliers.sum()>best.sum():best=inliers
     if best is None or best.sum()<3:return None
-    inlier=points[best];centre=inlier.mean(0);_,_,vt=np.linalg.svd(inlier-centre)
+    inlier=points[best];centre=inlier.mean(0);vt=row_axes(inlier-centre)
     normal=vt[2];inliers=np.abs((points-centre)@normal)<=threshold
     if accept is not None and not accept(normal):return None
     return centre,normal,inliers
@@ -161,7 +166,7 @@ def board_rectangle(board,u,v,board_size,args):
     # like board just beyond the nearer edge; on such an axis the centre comes from the far edge and the known size.
     size=np.asarray(board_size,float);half=size/2;keep=np.ones(len(board),bool);cluster=len(board);search=args.max_inplane_deg;hint=u
     for _ in range(2):
-        points=board[keep];centre=points.mean(0);normal=np.linalg.svd(points-centre)[2][2]
+        points=board[keep];centre=points.mean(0);normal=row_axes(points-centre)[2]
         along=board*((normal@centre)/(board@normal))[:,None]
         x0=hint-(hint@normal)*normal;x0/=np.linalg.norm(x0);y0=np.cross(normal,x0)
         if y0@v<0:y0=-y0

@@ -10,7 +10,8 @@ markers are listed top-left, top-right, bottom-right, bottom-left. This module i
 The PDF has one page per marker (cut on the dashed 170 mm square), one hole-cutting template (use it four times) and
 a dimensioned layout drawing. Print at "Actual size" / 100 % and check the 100 mm bar on every page with a ruler.
 After building the board, tape-measure it and write what differs to a JSON file for --board-measured (millimetres,
-every key optional; centres are from the board centre, x right, y down):
+every key optional; centres are from the board centre, x right, y down). With no foam board, `--preset carton` is a
+smaller layout for cardboard (PRESETS); give the same flag to tools/calibrate_rig.py, and the JSON is read against it:
 
     {"holes_mm": [[-200,-150],[200,-150],[200,150],[-200,150]], "hole_radius_mm": 100,
      "markers_mm": [[-415,-315],[415,-315],[415,315],[-415,315]], "marker_size_mm": 150,
@@ -18,13 +19,13 @@ every key optional; centres are from the board centre, x right, y down):
 """
 from __future__ import annotations
 import argparse,json,math,sys
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from pathlib import Path
 import numpy as np
 
 MARKER_IDS=(0,1,2,3);CORNER_NAMES=('TL','TR','BR','BL');SIGNS=((-1,-1),(1,-1),(1,1),(-1,1))
 MAX_AS_BUILT_DEVIATION_M=.02  # further off than this is a units slip or a different board
-PAGE=(210.,297.);MARKER_CUT_MM=170.;POINTS_PER_MM=72/25.4
+PAGE=(210.,297.);MARKER_QUIET=.01;POINTS_PER_MM=72/25.4  # white paper left round each marker, metres
 
 
 def _layout(dx,dy):return tuple((sx*dx,sy*dy) for sx,sy in SIGNS)
@@ -47,14 +48,31 @@ class BoardGeometry:
         return np.array([[self.markers[index][0]+sx*self.marker_size/2,self.markers[index][1]+sy*self.marker_size/2,0.] for sx,sy in SIGNS])
 
 
+# Boards the PDF and the solver both know (--preset). 'standard' is the foam board; 'carton' is for ordinary cardboard when
+# there is no foam board (simulated only, reports/calibration_board/README.md).
+PRESETS={'standard':BoardGeometry(),
+         'carton':BoardGeometry(width=.8,height=.64,hole_radius=.08,holes=_layout(.16,.12),markers=_layout(.325,.245),marker_size=.12)}
+
+
+# Where to stand each preset (printed after a refused session); the near limit is where the top markers leave the picture.
+STAND={'standard':'Board on a chair seat: at least 1.7-2.2 m away','carton':'Carton board on a low box: 1.2-2.2 m away (from 1.4 m when turned)'}
+
+
+def marker_to_hole_mm(geometry):
+    """(distance, across, down) from a marker centre to the centre of the hole nearest it: the spacing a ruler can check."""
+    across,down=(1000*abs(m-h) for m,h in zip(geometry.markers[0],geometry.holes[0]))
+    return math.hypot(across,down),across,down
+
+
 def aruco_dictionary():
     import cv2
     return cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 
 
-def load_geometry(path=None):
-    """The nominal board, with the as-built values of a JSON file (millimetres) where it gives them."""
-    nominal=BoardGeometry()
+def load_geometry(path=None,preset='standard'):
+    """The preset's nominal board, with the as-built values of a JSON file (millimetres) where it gives them."""
+    if preset not in PRESETS:raise ValueError(f'unknown board preset {preset!r}; use {sorted(PRESETS)}')
+    nominal=PRESETS[preset]
     if path is None:return nominal
     data=json.loads(Path(path).read_text(encoding='utf-8'))
     scalars={'width_mm':'width','height_mm':'height','hole_radius_mm':'hole_radius','marker_size_mm':'marker_size'}
@@ -66,10 +84,10 @@ def load_geometry(path=None):
         name=scalars.get(key) or centres[key];array=np.asarray(value,float)/1000;expected=np.asarray(getattr(nominal,name),float)
         if array.shape!=expected.shape or not np.isfinite(array).all():raise ValueError(f'{path}: {key} must be {"one number" if not expected.shape else "four [x,y] pairs"}')
         if np.max(np.abs(array-expected))>MAX_AS_BUILT_DEVIATION_M:
-            raise ValueError(f'{path}: {key} differs from the nominal board by more than {MAX_AS_BUILT_DEVIATION_M*1000:.0f} mm '
+            raise ValueError(f'{path}: {key} differs from the nominal {preset!r} board by more than {MAX_AS_BUILT_DEVIATION_M*1000:.0f} mm '
                              '(millimetres from the board centre, x right, y down, order TL, TR, BR, BL)')
         values[name]=float(array) if not expected.shape else tuple((float(x),float(y)) for x,y in array)
-    return BoardGeometry(**values)
+    return replace(nominal,**values)
 
 
 # --- PDF -----------------------------------------------------------------------------------------------------------
@@ -99,8 +117,8 @@ def _marker_page(geometry,index):
     size=geometry.marker_size*1000;bits=cv2.aruco.generateImageMarker(aruco_dictionary(),MARKER_IDS[index],6)
     left=(PAGE[0]-size)/2;top=175+size/2;cell=size/6
     ops=['0 g']+[f'{left+i*cell:.3f} {top-(j+1)*cell:.3f} {cell:.3f} {cell:.3f} re f' for j in range(6) for i in range(6) if bits[j,i]<128]
-    half=MARKER_CUT_MM/2;cx,cy=PAGE[0]/2,top-size/2
-    ops+=['0.2 w [2 2] 0 d',f'{cx-half:.3f} {cy-half:.3f} {MARKER_CUT_MM:.3f} {MARKER_CUT_MM:.3f} re S','[] 0 d']
+    cut=size+2000*MARKER_QUIET;half=cut/2;cx,cy=PAGE[0]/2,top-size/2
+    ops+=['0.2 w [2 2] 0 d',f'{cx-half:.3f} {cy-half:.3f} {cut:.3f} {cut:.3f} re S','[] 0 d']
     for a,b in ((-1,0),(1,0),(0,-1),(0,1)):ops.append(_line(cx+a*half,cy+b*half,cx+a*(half-4),cy+b*(half-4)))  # centre ticks
     x,y=(v*1000 for v in geometry.markers[index])
     ops+=[_text(left,cy+half+4,f'TOP   marker id {MARKER_IDS[index]}  ({CORNER_NAMES[index]} corner of the board)',5),
@@ -124,7 +142,9 @@ def _layout_page(geometry):
     for i,(x,y) in enumerate(geometry.markers):
         px,py=at(x,y);m=geometry.marker_size*1000*s
         ops+=[f'{px-m/2:.3f} {py-m/2:.3f} {m:.3f} {m:.3f} re S',_text(px-7,py+1,f'id {MARKER_IDS[i]}',3),_text(px-11,py-4,f'{x*1000:+.0f}, {y*1000:+.0f}',2.6)]
-    ops+=[_text(20,258,'Layout, seen from the printed face. NOT to scale: measure on the board.',5),
+    distance,across,down=marker_to_hole_mm(geometry)
+    ops+=[_text(20,240,f'Ruler check, marker centre to the nearest hole centre: {distance:.0f} mm ({across:.0f} across, {down:.0f} down), within 2 mm.',3.4),
+          _text(20,258,'Layout, seen from the printed face. NOT to scale: measure on the board.',5),
           _text(20,250,f'Board {geometry.width*1000:.0f} x {geometry.height*1000:.0f} mm. Numbers are centres in mm from the board centre: x right, y down.',3.4),
           _text(20,245,f'Holes radius {geometry.hole_radius*1000:.0f} mm; markers {geometry.marker_size*1000:.0f} mm, upright.',3.4),_check_bar()]
     return '\n'.join(ops)
@@ -151,7 +171,8 @@ def write_pdf(path,geometry):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__.split('\n')[0],formatter_class=argparse.RawDescriptionHelpFormatter,epilog=__doc__.split('\n',1)[1])
     p.add_argument('--output',type=Path,required=True,help='PDF to write');p.add_argument('--board-measured',type=Path,help='As-built JSON (millimetres)')
-    args=p.parse_args(argv);write_pdf(args.output,load_geometry(args.board_measured))
+    p.add_argument('--preset',choices=sorted(PRESETS),default='standard',help='Which board: the foam board or a smaller one from cardboard')
+    args=p.parse_args(argv);write_pdf(args.output,load_geometry(args.board_measured,args.preset))
     print(f'Wrote {args.output}: 6 A4 pages. Print at "Actual size" and check the 100 mm bar on each page.')
     return 0
 

@@ -126,6 +126,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--recording',type=Path,required=True);p.add_argument('--twin',type=Path,required=True)
     p.add_argument('--calibration',type=Path,help='calibration JSON announced by the replay node and loaded by the host; omit for a LiDAR-only (bring-up) rehearsal')
+    p.add_argument('--no-camera',action='store_true',help='rehearse with the camera missing (LiDAR-only)')
     p.add_argument('--duration',type=float,default=600);p.add_argument('--device',default='cuda');p.add_argument('--parked',action='store_true',default=True)
     p.add_argument('--mobile',dest='parked',action='store_false');p.add_argument('--base-config',type=Path,default=ROOT/'config/profiles/hotspot.yaml')
     p.add_argument('--service-python',default=str(ROOT/('.venv-gpu' if (ROOT/'.venv-gpu').exists() else '.venv')/('Scripts/python.exe' if os.name=='nt' else 'bin/python')))
@@ -140,11 +141,11 @@ def main(argv=None):
         node_port,service_port=free_port(),free_port();config=write_config(run_dir,a.base_config,a.calibration,key,node_port,a.parked)
         meta={'kind':'live_replay_rehearsal','label':'REHEARSAL: recorded data replayed over the real transport on loopback; NOT live hardware, NOT a lab result',
               'commit':subprocess.run(['git','rev-parse','--short','HEAD'],capture_output=True,text=True,cwd=ROOT).stdout.strip(),
-              'recording':a.recording.resolve().name,'twin':a.twin.resolve().name,'calibration':a.calibration.resolve().name if a.calibration else 'none (LiDAR-only, bring-up)','duration_s':a.duration,'device':a.device,'parked':a.parked,
+              'recording':a.recording.resolve().name,'twin':a.twin.resolve().name,'calibration':a.calibration.resolve().name if a.calibration else 'none (LiDAR-only, bring-up)','camera':'none' if a.no_camera else 'as recorded','duration_s':a.duration,'device':a.device,'parked':a.parked,
               'node_port':node_port,'service_port':service_port,'started_utc':datetime.now(timezone.utc).isoformat()}
         (run_dir/'run.json').write_text(json.dumps(meta,indent=2),encoding='utf-8');print(json.dumps(meta),flush=True)
         node=subprocess.Popen([a.node_python,str(ROOT/'tools/replay_capture_node.py'),'--recording',str(a.recording),'--key-file',str(key),
-            *(['--calibration',str(a.calibration)] if a.calibration else []),'--port',str(node_port)],cwd=ROOT,stdout=open(run_dir/'node.log','w'),stderr=subprocess.STDOUT)
+            *(['--calibration',str(a.calibration)] if a.calibration else []),*(['--no-camera'] if a.no_camera else []),'--port',str(node_port)],cwd=ROOT,stdout=open(run_dir/'node.log','w'),stderr=subprocess.STDOUT)
         started.append(node.pid);time.sleep(8)
         service=subprocess.Popen([a.service_python,'-m','command_center','--mode','live','--config',str(config),'--twin',str(a.twin),
             '--capture-host','127.0.0.1','--device',a.device,'--port',str(service_port),'--duration',str(a.duration),'--output',str(run_dir/'service')]

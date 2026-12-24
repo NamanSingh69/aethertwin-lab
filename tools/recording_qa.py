@@ -270,7 +270,7 @@ def analyse(recording,args):
     add('IMU coverage per sweep','FAIL' if bad>.05*n else 'WARN' if bad else 'PASS',{'sweeps_not_covered':bad,'max_gap_in_sweep_ms':1000*float(np.nanmax(imugap)) if np.isfinite(imugap).any() else None},
         'sweeps without IMU across their whole span cannot be deskewed: check the IMU stream and the link')
     # ---- camera
-    cam=float(hascam.mean());need_cam=args.purpose in ('calibration','commissioning')
+    cam=float(hascam.mean());need_cam=camera_needed(args.purpose,args.lidar_only)
     add('camera frames present','FAIL' if need_cam and cam<.9 else 'WARN' if cam<.95 else 'PASS',{'share':cam,'frames_with_camera':int(hascam.sum())},
         'camera frames missing: check the USB cable and rig.py status (Gemini); the step needs RGB-D' if need_cam else 'camera frames missing: check the Gemini USB cable')
     ages=age[np.isfinite(age)]*1000;repeats=int(np.sum(np.diff(camts[np.isfinite(camts)])==0)) if np.isfinite(camts).sum()>1 else 0
@@ -402,6 +402,11 @@ def print_result(result):
         value=c['value'];text=json.dumps(value,separators=(',',':')) if isinstance(value,(dict,list)) else str(value)
         print(f"  {c['status']:<4}  {c['check']}: {text}"+(f"\n        fix: {c['hint']}" if c['hint'] else ''))
     print(f"Verdict: {result['verdict']} (exit {result['exit_code']}) in {result['elapsed_s']} s")
+
+
+def camera_needed(purpose,lidar_only):
+    """A LiDAR-only commissioning scan may come from a rig without a camera."""
+    return purpose=='calibration' or purpose=='commissioning' and not lidar_only
 
 
 def main(argv=None):

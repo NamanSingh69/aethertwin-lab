@@ -91,7 +91,7 @@ class SensorSynchronizer:
         self.tolerance=float(tolerance);self.lidar=deque(maxlen=capacity);self.camera=deque(maxlen=capacity);self.imu=deque(maxlen=imu_capacity or capacity*4)
         self.camera_max_bytes=int(camera_max_bytes);self.camera_history_seconds=float(camera_history_seconds);self.imu_dropped=0
         self.dropped=0;self.missing=0
-        self.last_output_end=None
+        self.last_output_end=None;self.camera_required=True  # False only for a node that says it has no camera
     def push_lidar(self,frame):
         if len(self.lidar)==self.lidar.maxlen:self.dropped+=1
         self.lidar.append(frame)
@@ -108,7 +108,7 @@ class SensorSynchronizer:
     def synchronize(self):
         """The oldest sweep that has its image and IMU, or None. Sweeps the camera has already moved past are dropped here:
         waiting on one keeps every later sweep out too, and the short buffers then never line up again."""
-        while self.lidar and self.camera:
+        while self.lidar and (self.camera or not self.camera_required):
             waiting=len(self.lidar);result=self._oldest()
             if result is not None or len(self.lidar)==waiting:return result
         return None
@@ -123,7 +123,13 @@ class SensorSynchronizer:
         samples.update({s.timestamp:s for s in frame.imu_samples})
         imu=tuple(samples[t] for t in sorted(samples))
         if len(imu)<2 or imu[0].timestamp>coverage_start+1e-6 or imu[-1].timestamp<end-1e-6:
+            # Without a camera to pass it by, a sweep whose motion data never came would hold up every later one.
+            if not self.camera_required and len(self.lidar)>1 and imu and imu[-1].timestamp>=end:self.lidar.popleft();self.dropped+=1
             self.missing+=1;return None
+        if not self.camera_required:
+            self.lidar.popleft();self.last_output_end=end
+            while len(self.imu)>1 and self.imu[1].timestamp<end:self.imu.popleft()
+            return replace(frame,imu_samples=imu,diagnostics={**frame.diagnostics,'camera_available':False,'dropped_frames':self.dropped,'missing_coverage':self.missing})
         covered=[c for c in self.camera if frame.timestamp-1e-6<=c[0]<=imu[-1].timestamp+1e-6]
         candidate=min(covered,key=lambda c:abs(c[0]-end),default=None);error=np.inf if candidate is None else abs(candidate[0]-end)
         if error>self.tolerance:

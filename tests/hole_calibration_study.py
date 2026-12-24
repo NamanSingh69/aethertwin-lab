@@ -2,6 +2,11 @@
 
     python tests/hole_calibration_study.py run --condition dense-1cm --seeds 100 101 --out study.jsonl
     python tests/hole_calibration_study.py table study.jsonl
+    python tests/hole_calibration_study.py boards --seeds 100 101 --out reports/calibration_board/results.jsonl
+    python tests/hole_calibration_study.py board-table reports/calibration_board/results.jsonl
+
+`boards` compares other boards than the foam one (smaller, smaller holes, cardboard faults); it skips sessions already in
+--out and starts no new one after --budget seconds, so it can be run again until it says nothing is left.
 
 Each seed is one session: fourteen random board poses of a board built with 2 mm errors, its holds found and
 extracted exactly as tools/calibrate_rig.py does them (the same build, two passes, the same gates at their defaults),
@@ -9,14 +14,15 @@ scored against the true camera pose. Photos and clouds go straight into holds in
 tests/test_calibrate_rig_holes.py covers the recording path. Thresholds were tuned on seeds below 100; report only
 seeds 100 and above.
 """
-import argparse,json,sys,tempfile
+import argparse,json,sys,tempfile,time
+from dataclasses import replace
 from pathlib import Path
 import cv2
 import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
-from hole_board_synth import (K,DIST,W,H,DARK,SPARSE_STEP,as_built,background_image,board_placement,in_view,photograph,random_poses,render,scene,
-                              true_extrinsics)
+from hole_board_synth import (K,DIST,W,H,DARK,SPARSE_STEP,as_built,background_image,board_placement,in_view,photograph,ragged,random_poses,render,
+                              scene,true_extrinsics)
 from test_calibrate_rig import TAPE_GUESS,rotation_error
 from tools import calibrate_rig,calibration_board,extract_hole_targets as holes
 
@@ -26,17 +32,55 @@ CONDITIONS={'dense-1cm':(.01,None,False),'dense-2cm':(.02,None,False),'sparse-1c
             'sparse-3cm':(.03,SPARSE_STEP,False)}  # beyond the stated sensor noise: where does it stop working?
 POSES=14
 
+# Other boards (the `boards` command). The smaller ones stand nearer (their markers must still be read) and so go
+# further left and right, or too few sessions reach the 0.2 m position spread the calibration asks for.
+_layout=calibration_board._layout
+calibration_board.PRESETS.update({'study-600':replace(calibration_board.BoardGeometry(),width=.6,height=.48,hole_radius=.06,holes=_layout(.12,.09),
+                                                      markers=_layout(.245,.185),marker_size=.09),
+                                  'study-r80':calibration_board.BoardGeometry(hole_radius=.08),'study-r60':calibration_board.BoardGeometry(hole_radius=.06)})
+# (nearest, farthest distance in m; largest bearing in degrees) the board is placed at.
+PLACES={'standard':((1.4,3.),24.),'study-r80':((1.4,3.),24.),'study-r60':((1.4,3.),24.),'carton':((1.1,2.5),30.),'study-600':((.9,2.),30.)}
+# Cardboard faults: ragged edges (m), bend across the width (m, either way), and a brown face that loses returns and is
+# darker in the picture. None of these values is measured on a real carton.
+BROWN={'face':115.,'lost':.4,'noise':.015}
+REAL={'rough':.003,'bow':.005,**BROWN};WORST={'rough':.006,'bow':.01,**BROWN}
+BOARDS={'standard':{},'size-800x640':{'preset':'carton'},'size-600x480':{'preset':'study-600'},
+        'radius-80':{'preset':'study-r80'},'radius-60':{'preset':'study-r60'},
+        'rough-3mm':{'rough':.003},'rough-6mm':{'rough':.006},'bow-5mm':{'bow':.005},'bow-10mm':{'bow':.01},'brown':BROWN,
+        'centres-5mm':{'error':.005},  # holes and markers 5 mm off and not measured
+        'cardboard-1000x800':REAL,'cardboard-800x640':{'preset':'carton',**REAL},'cardboard-600x480':{'preset':'study-600',**REAL},
+        'worst-1000x800':WORST,'worst-800x640':{'preset':'carton',**WORST},
+        # Mistakes that must be refused.
+        'carton-preset-forgotten':{'built':'carton'},'carton-holes-100mm':{'preset':'carton','radius':.1},
+        'carton-marker-15mm':{'preset':'carton','marker':.015}}
+
+
+def board_session(spec,seed):
+    """(board as built, keyword arguments of `scene`, (distances, bearing)) of one session with a board of BOARDS."""
+    preset=spec.get('preset','standard');built=spec.get('built',preset);extra=np.random.default_rng([seed,1])
+    geometry=as_built(np.random.default_rng(seed),spec.get('error',.002),calibration_board.PRESETS[built])
+    if 'radius' in spec:geometry=replace(geometry,hole_radius=spec['radius'])
+    if 'marker' in spec:geometry=replace(geometry,markers=((geometry.markers[0][0]+spec['marker'],geometry.markers[0][1]),*geometry.markers[1:]))
+    look={k:spec[k] for k in ('face','lost') if k in spec}
+    if 'rough' in spec:look['rough']=ragged(extra,spec['rough'])
+    if 'bow' in spec:look['bow']=float(extra.choice([-1,1])*spec['bow'])
+    return geometry,look,PLACES[built]
+
 
 def session(condition,seed,folder):
-    noise,step,measured=CONDITIONS[condition];rng=np.random.default_rng(seed);T=true_extrinsics();geometry=as_built(rng)
+    spec=BOARDS.get(condition) if condition not in CONDITIONS else None
+    noise,step,measured=CONDITIONS[condition] if spec is None else (spec.get('noise',.01),None,False)
+    rng=np.random.default_rng(seed);T=true_extrinsics();geometry=as_built(rng);look={};place=((1.4,3.),24.)
+    if spec is not None:geometry,look,place=board_session(spec,seed)
     argv=[str(folder/'none'),'--output',str(folder/'cal.json'),'--target','holes','--initial-guess',TAPE_GUESS]
+    if spec is not None:argv+=['--preset',spec.get('preset','standard')]
     if measured:
         path=folder/'board.json'
         path.write_text(json.dumps({'holes_mm':(1000*np.array(geometry.holes)).tolist(),'markers_mm':(1000*np.array(geometry.markers)).tolist(),
                                     'hole_radius_mm':1000*geometry.hole_radius}));argv+=['--board-measured',str(path)]
-    args=calibrate_rig.parser().parse_args(argv);known=calibration_board.load_geometry(args.board_measured);found=[];truths={}
-    for index,pose in enumerate(random_poses(rng,POSES,T,geometry)):
-        image,cloud,truth,*_=scene(pose,T,geometry,rng,noise=noise,line_step_deg=step);seen=holes.board_pose(image,K,DIST,known,offsets=True)
+    args=calibrate_rig.parser().parse_args(argv);known=calibration_board.load_geometry(args.board_measured,args.preset);found=[];truths={}
+    for index,pose in enumerate(random_poses(rng,POSES,T,geometry,*place)):
+        image,cloud,truth,*_=scene(pose,T,geometry,rng,noise=noise,line_step_deg=step,**look);seen=holes.board_pose(image,K,DIST,known,offsets=True)
         if seen is None or seen[2]>args.max_reprojection_px:continue
         truths[len(found)]=truth;found.append({'poses':[seen],'clouds':[cloud],'first_frame':index})
     detected=(K,DIST,[W,H],'synthetic');guess=calibrate_rig.targets.initial_guess(TAPE_GUESS)
@@ -47,7 +91,8 @@ def session(condition,seed,folder):
     checks=calibrate_rig.evaluate(final,first,guess,args);report=final['summary']['holds']
     record={'condition':condition,'seed':seed,'poses':POSES,'marker_poses':len(found),'accepted':final['summary']['holds_accepted'],
             'rejected':[h['reason'] for h in report if not h['accepted']]+['markers not found']*(POSES-len(found)),
-            'failed':[c['check'] for c in checks if not c['passed']]}
+            'failed':[c['check'] for c in checks if not c['passed']],
+            'spread_m':next((round(c['value'],3) for c in checks if c['check']=='fitted board positions spread m'),None)}
     if final['calibration'] is not None:
         E=final['calibration'].T_lidar_camera;arrays=final['arrays'];centre=[]
         record.update(translation_mm=1000*float(np.linalg.norm(E[:3,3]-T[:3,3])),rotation_deg=rotation_error(E,T))
@@ -77,6 +122,36 @@ def table(path):
         for text in r['rejected']:
             key=text.split(';')[0].split(' (')[0];reasons[key]=reasons.get(key,0)+1
     print('rejection reasons (first of each pose):',json.dumps(reasons))
+
+
+def boards(names,seeds,out,budget):
+    """Run the sessions of BOARDS not yet in `out`, seed by seed, starting none after `budget` seconds."""
+    done={(r['condition'],r['seed']) for r in map(json.loads,out.read_text().splitlines())} if out.exists() else set()
+    left=[(name,seed) for seed in seeds for name in names if (name,seed) not in done];start=time.monotonic();out.parent.mkdir(parents=True,exist_ok=True)
+    while left and time.monotonic()-start<budget:
+        name,seed=left.pop(0);began=time.monotonic()
+        with tempfile.TemporaryDirectory() as folder:record=session(name,seed,Path(folder))
+        record.update(evidence='SIMULATED',seconds=round(time.monotonic()-began,1))
+        with out.open('a',newline='\n') as stream:stream.write(json.dumps(record)+'\n')
+        print(name,seed,record['accepted'],record.get('translation_mm'),record.get('rotation_deg'),record['failed'],record['seconds'],flush=True)
+    print(len(left),'sessions left')
+
+
+def board_table(path):
+    rows=[json.loads(line) for line in Path(path).read_text().splitlines()]
+    pair=lambda v,f:'-' if not v else f'{np.median(v):{f}} / {max(v):{f}}'
+    print('SIMULATED. Errors against the simulated truth, median / max, over the sessions that passed every gate.')
+    print('| board | sessions accepted | poses used | position error mm | angle error deg | accepted but over 15 mm or 0.5 deg | gates that refused |')
+    print('|---|---|---|---|---|---|---|')
+    for name in BOARDS:
+        group=[r for r in rows if r['condition']==name]
+        if not group:continue
+        passed=[r for r in group if not r['failed']];why={}
+        for r in group:
+            for check in r['failed']:why[check]=why.get(check,0)+1
+        print(f"| {name} | {len(passed)}/{len(group)} | {sum(r['accepted'] for r in group)}/{sum(r['poses'] for r in group)} | "
+              f"{pair([r['translation_mm'] for r in passed],'.1f')} | {pair([r['rotation_deg'] for r in passed],'.2f')} | "
+              f"{sum(r['translation_mm']>15 or r['rotation_deg']>.5 for r in passed)} | {', '.join(f'{k} {v}' for k,v in why.items()) or '-'} |")
 
 
 def spread_rows(seed,out,trials=4000,fit=8):
@@ -141,25 +216,26 @@ def spread_table(paths):
 MARKER_BLUR=(.6,.85,1.1);MARKER_LIGHT=(('normal',1.),('dark',DARK));MARKER_SHIFT_MM=(0,5,10,15)
 
 
-def marker_rows(seeds,out,photos=3):
-    """Photos only (no LiDAR): sessions of POSES board poses, one marker really moved by 0-15 mm along an axis."""
-    nominal=calibration_board.BoardGeometry();T=true_extrinsics();R_cl=T[:3,:3].T
+def marker_rows(seeds,out,photos=3,preset='standard',blurs=MARKER_BLUR,lights=MARKER_LIGHT,shifts=MARKER_SHIFT_MM):
+    """Photos only (no LiDAR): sessions of POSES board poses, one marker really moved by 0-15 mm along an axis.
+    A board other than 'standard' stands where PLACES puts it and has the brown face of cardboard."""
+    nominal=calibration_board.PRESETS[preset];T=true_extrinsics();R_cl=T[:3,:3].T;face=195. if preset=='standard' else BROWN['face']
     for seed in seeds:
-        for blur in MARKER_BLUR:
-            for light,level in MARKER_LIGHT:
-                for shift in MARKER_SHIFT_MM:
+        for blur in blurs:
+            for light,level in lights:
+                for shift in shifts:
                     rng=np.random.default_rng([seed,int(100*blur),int(100*level),shift]);k=seed%4
                     axis,sign=((0,1),(0,-1),(1,1),(1,-1))[(seed//4+seed)%4];markers=np.array(nominal.markers);markers[k,axis]+=sign*shift/1000
-                    real=calibration_board.BoardGeometry(markers=tuple(map(tuple,markers)));rms=[];offsets=[]
-                    for pose in random_poses(rng,POSES,T,nominal):
-                        R,c=board_placement(*pose,T,nominal);clean=level*render(R_cl@R,R_cl@(c-T[:3,3]),real,background_image(rng),blur)
+                    real=replace(nominal,markers=tuple(map(tuple,markers)));rms=[];offsets=[]
+                    for pose in random_poses(rng,POSES,T,nominal,*PLACES[preset]):
+                        R,c=board_placement(*pose,T,nominal);clean=level*render(R_cl@R,R_cl@(c-T[:3,3]),real,background_image(rng),blur,face=face)
                         seen=[holes.board_pose(photograph(clean,rng),K,DIST,nominal,offsets=True) for _ in range(photos)]
                         seen=[s for s in seen if s is not None and s[2]<=1.5]
                         if not seen:continue
                         rms.append(float(np.median([s[2] for s in seen])));table=[s[3] for s in seen if s[3] is not None]
                         if table:offsets.append(np.median(table,axis=0).round(3).tolist())
-                    with out.open('a') as stream:
-                        stream.write(json.dumps({'seed':seed,'blur':blur,'light':light,'shift':shift,'marker':k,'axis':axis,'sign':sign,'rms':rms,'offsets':offsets})+'\n')
+                    with out.open('a',newline='\n') as stream:
+                        stream.write(json.dumps({'preset':preset,'seed':seed,'blur':blur,'light':light,'shift':shift,'marker':k,'axis':axis,'sign':sign,'rms':rms,'offsets':offsets})+'\n')
         print('marker seed',seed,'done',flush=True)
 
 
@@ -193,16 +269,23 @@ def main():
     run=sub.add_parser('run');run.add_argument('--condition',choices=CONDITIONS,required=True);run.add_argument('--seeds',type=int,nargs='+',required=True)
     run.add_argument('--out',type=Path,required=True)
     sub.add_parser('table').add_argument('path',type=Path)
+    many=sub.add_parser('boards');many.add_argument('--only',nargs='+',choices=BOARDS,default=list(BOARDS));many.add_argument('--seeds',type=int,nargs='+',required=True)
+    many.add_argument('--out',type=Path,required=True);many.add_argument('--budget',type=float,default=150.)
+    sub.add_parser('board-table').add_argument('path',type=Path)
     spread=sub.add_parser('spread');spread.add_argument('--seed',type=int,required=True);spread.add_argument('--out',type=Path,required=True)
     sub.add_parser('spread-table').add_argument('paths',type=Path,nargs='+')
     marker=sub.add_parser('marker');marker.add_argument('--seeds',type=int,nargs='+',required=True);marker.add_argument('--out',type=Path,required=True)
+    marker.add_argument('--preset',choices=sorted(PLACES),default='standard');marker.add_argument('--blurs',type=float,nargs='+',default=list(MARKER_BLUR))
+    marker.add_argument('--shifts',type=int,nargs='+',default=list(MARKER_SHIFT_MM));marker.add_argument('--no-dark',action='store_true')
     chart=sub.add_parser('marker-table');chart.add_argument('paths',type=Path,nargs='+');chart.add_argument('--limits',type=float,nargs='+',default=[8.,4.,6.,10.])
     chart.add_argument('--sigmas',type=float,nargs='+',default=[3.,2.,4.]);chart.add_argument('--blur-limit',type=float,default=1.4)
     args=p.parse_args()
     if args.command=='table':return table(args.path)
+    if args.command=='boards':return boards(args.only,args.seeds,args.out,args.budget)
+    if args.command=='board-table':return board_table(args.path)
     if args.command=='spread':return spread_rows(args.seed,args.out)
     if args.command=='spread-table':return spread_table(args.paths)
-    if args.command=='marker':return marker_rows(args.seeds,args.out)
+    if args.command=='marker':return marker_rows(args.seeds,args.out,preset=args.preset,blurs=args.blurs,lights=MARKER_LIGHT[:1] if args.no_dark else MARKER_LIGHT,shifts=args.shifts)
     if args.command=='marker-table':return marker_table(args.paths,args.limits,args.sigmas,args.blur_limit)
     for seed in args.seeds:
         with tempfile.TemporaryDirectory() as folder:record=session(args.condition,seed,Path(folder))
