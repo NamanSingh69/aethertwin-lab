@@ -9,6 +9,7 @@ from dataclasses import asdict,is_dataclass
 import json
 import math
 import queue
+import sys
 import threading
 import numpy as np
 
@@ -115,7 +116,7 @@ class WebSocketBroadcaster:
         self._incoming=queue.Queue(maxsize=1)
         self._stop=threading.Event(); self._ready=threading.Event()
         self._thread=None; self._error=None; self._clients={}; self._latest=None
-        self.dropped_frames=0; self.published_frames=0
+        self.dropped_frames=0; self.published_frames=0; self.invalid_frames=0
 
     def start(self):
         if self._thread is not None: raise RuntimeError("Broadcaster already started")
@@ -123,17 +124,21 @@ class WebSocketBroadcaster:
         self._thread.start()
         if not self._ready.wait(10):
             self.close(); raise TimeoutError("WebSocket server did not start")
-        if self._error is not None: raise RuntimeError("WebSocket server failed") from self._error
+        self._raise_failure()
         return self
+
+    def _raise_failure(self):
+        if self._error is not None: raise RuntimeError("WebSocket server failed") from self._error
 
     def publish(self,state):
         if self._thread is None or self._stop.is_set():
             raise RuntimeError("Start the broadcaster before publishing")
+        self._raise_failure()
         try: self._incoming.put_nowait(state)
         except queue.Full:
-            try: self._incoming.get_nowait()
-            except queue.Empty: return
-            self.dropped_frames+=1
+            try:
+                self._incoming.get_nowait(); self.dropped_frames+=1
+            except queue.Empty: pass  # the server took it meanwhile: there is room now
             try: self._incoming.put_nowait(state)
             except queue.Full: self.dropped_frames+=1
 
@@ -163,7 +168,11 @@ class WebSocketBroadcaster:
                 try: state=self._incoming.get_nowait()
                 except queue.Empty:
                     await asyncio.sleep(.01); continue
-                self._latest=json.dumps(frame_message(state,self.max_voxels,self.max_floor_samples,self.max_traffic_cells),allow_nan=False,separators=(",",":"))
+                try: self._latest=json.dumps(frame_message(state,self.max_voxels,self.max_floor_samples,self.max_traffic_cells),allow_nan=False,separators=(",",":"))
+                except Exception as exc:  # one odd frame (a NaN, a value JSON has no form for) must not end the live view
+                    self.invalid_frames+=1
+                    if self.invalid_frames==1: print(f"WARNING: the live view skips frames it cannot send: {type(exc).__name__}: {exc}",file=sys.stderr,flush=True)
+                    continue
                 self.published_frames+=1
                 for q in tuple(self._clients.values()):
                     if q.full(): q.get_nowait()
@@ -180,6 +189,7 @@ class WebSocketBroadcaster:
         if self._thread is not None:
             self._thread.join(timeout=5)
             if self._thread.is_alive(): raise RuntimeError("WebSocket thread did not stop")
+        self._raise_failure()
 
     def __enter__(self): return self.start()
     def __exit__(self,*args): self.close()

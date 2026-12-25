@@ -22,6 +22,8 @@ export function sendCommand(
   action: string,
   payload: unknown,
   revision = bootstrap.control_revision,
+  /** The map and run the change was built on, when that may be another one than the newest known. */
+  builtOn?: { mapRevision: string; sessionId?: string },
 ) {
   return requestJSON<Ack>("/api/v2/commands", {
     method: "POST",
@@ -31,7 +33,8 @@ export function sendCommand(
     },
     body: JSON.stringify({
       request_id: crypto.randomUUID(),
-      map_revision: bootstrap.map_revision,
+      map_revision: builtOn?.mapRevision ?? bootstrap.map_revision,
+      ...(builtOn?.sessionId ? { session_id: builtOn.sessionId } : {}),
       expected_revision: revision,
       action,
       payload,
@@ -84,7 +87,7 @@ export class SceneStream implements SceneSource {
         else this.onStatus("error", `Scene decode failed: ${event.data.message ?? "unknown error"}`);
         if (this.socket?.readyState === WebSocket.OPEN)
           this.socket.send(JSON.stringify({ type: "resync" }));
-        this.pending = null;
+        this.dropPending();
       }
       if (this.pending) {
         const buffer = this.pending;
@@ -94,10 +97,15 @@ export class SceneStream implements SceneSource {
     };
     this.connect();
   }
+  /** Only a waiting frame that is never decoded counts as dropped. */
+  private dropPending() {
+    if (this.pending) this.dropped++;
+    this.pending = null;
+  }
   private decode(buffer: ArrayBuffer) {
     if (this.busy) {
+      this.dropPending();
       this.pending = buffer;
-      this.dropped++;
       return;
     }
     this.busy = true;
@@ -115,7 +123,7 @@ export class SceneStream implements SceneSource {
         clearInterval(this.fallback);
         this.fallback = null;
       }
-      this.pending = null;
+      this.dropPending();
       this.worker.postMessage({ type: "reset" });
       this.onStatus("streaming");
     };

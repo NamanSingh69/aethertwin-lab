@@ -1,6 +1,6 @@
 # AetherTwin — working notes for Claude
 
-**Next phase (operator laptop + physical rig): read `NEXT_AGENT.md` first.** It is the rulebook;
+**One-page overview: `docs/START_HERE.md`. Next phase (operator laptop + physical rig): read `NEXT_AGENT.md` first.** It is the rulebook;
 `docs/PRE_LAB_PLAN.md` lists what is open before the lab day (S1-S12), `docs/LAB_DAY.md` is the runbook for the next lab session (past sessions: `docs/history/lab_2026-11.md`), `docs/BACKUP_PLAN.md` what to do when a part is missing (edit `tools/backup_plan.py`, then `--write`), `docs/DEMO.md` the demo runbook (live / recorded / sim tiers),
 `docs/SHOWCASE.md` the public static replay site (export -> build:showcase -> `tools/predeploy_check.py` gate -> deploy
 only on the owner's yes) and `docs/HARDWARE_SETUP.md` the bench guide for the human. `docs/history/HANDOFF.md` is history from the

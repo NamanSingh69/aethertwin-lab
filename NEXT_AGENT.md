@@ -17,6 +17,7 @@ building the calibration board. Two ready opening prompts:
 
 ## 1. Read first, in this order
 
+0. `docs/START_HERE.md`: the whole project on one page.
 1. `CLAUDE.md`: layout, commands, gotchas, conventions (short; re-read after compaction).
 2. This file, then `docs/PRE_LAB_PLAN.md` (what is open before the day) and `docs/LAB_DAY.md` (the runbook).
 3. `reports/hardware/pi/README.md` and `reports/hardware/halo/README.md`: what was measured.
@@ -65,7 +66,7 @@ latency, LEDs, the wired link. `hardware_verified` is false.
 
 | What | Where | Note |
 |---|---|---|
-| **The guide through the day** | `tools/lab_guide.py` | Runs the runbook's own commands, asks each tape value once, resumes where it stopped |
+| **The guide through the day** | `tools/lab_guide.py` | Runs the runbook's own commands, asks each tape value once, resumes where it stopped; short or full day (`--day`) |
 | Verdict on a fresh scan | `tools/quick_scan_check.py` | `KEEP`, `KEEP PART` (exit 1), `RECORD AGAIN` (exit 2); before people and cart leave |
 | Stop and scan | `tools/join_stops.py`, `docs/LAB_DAY.md` step 6 | The way to map the room when two pushes fail. Simulated rooms and one cut-up parked recording only |
 | Whole-path correction | `slam_and_twin/path_refine.py` | On in `hotspot_build.yaml` (`commissioning_path_refine`) |
@@ -81,7 +82,7 @@ latency, LEDs, the wired link. `hardware_verified` is false.
 ## 4. Next tasks
 
 1. **Baseline check** before changing code: `tools/repository_manifest.py --check`, `tools/fast_check.py --full`, and in `web/`
-   `npm test` and `npm run build` with a clean `git status`. On 25 December: 1,515 Python tests passed (13 skipped), 139 web tests,
+   `npm test` and `npm run build` with a clean `git status`. On 25 December: 1,555 Python tests passed (13 skipped), 139 web tests,
    45 browser tests. If `npm` fails with `ENOENT ... mkdir`, its cache points to a drive that is not connected: set `npm_config_cache`
    to a folder on `C:` for that shell.
 2. **Until the lab day:** S1 to S12 of `docs/PRE_LAB_PLAN.md` are done; what is left there is by hand (H1 to H6). Faults found from now on

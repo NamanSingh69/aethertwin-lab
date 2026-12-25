@@ -223,7 +223,7 @@ class BrowserRuntime:
         self.frame_errors.succeeded()
         self.session_id=uuid.uuid4().hex;self.seek_target=None
         if self.halo is not None:self.halo.publish(None)
-        if self.controls is not None:self.controls.map_revision=revision
+        if self.controls is not None:self.controls.map_revision=revision;self.controls.session_id=self.session_id
 
     close_warning=None;_unstopped=None  # _unstopped: a live source left behind that did not stop; no other opens before it does
     def _finish_switch(self,previous,previous_recorder,previous_pipeline,was_live=False):
@@ -255,7 +255,7 @@ class BrowserRuntime:
 
     def start(self,hub,controls):
         if self._thread is not None:raise RuntimeError('Browser runtime already started')
-        self.hub=hub;self.controls=controls;controls.map_revision=self._asset_map
+        self.hub=hub;self.controls=controls;controls.map_revision=self._asset_map;controls.session_id=self.session_id
         self._started=time.monotonic()
         self._thread=threading.Thread(target=self._run,name='lab-browser-pipeline',daemon=False);self._thread.start()
 
@@ -356,6 +356,17 @@ class BrowserRuntime:
             finally:
                 if self.pipeline is not None:self.pipeline.close()
 
+    def zones_in_force(self):
+        """The protected zones the pipeline uses now, in the form set_geofences takes, with the control revision they
+        belong to; None while a command is still queued or running. An editor replaces the whole list, and no scene is
+        published while paused, so the last scene is not a safe start. Zones change only inside a queued command:
+        the same settled revision before and after the read means nothing moved."""
+        if self.controls is None:return None
+        before=self.controls.status();fences=getattr(self.pipeline,'geofences',None);after=self.controls.status()
+        if fences is None or not before['revision']==before['applied_revision']==after['revision']:return None
+        return {'revision':before['revision'],'zones':[{'name':z.name,'center':z.center.tolist(),'half_extents':z.half_extents.tolist(),
+            'yaw':float(np.arctan2(z.rotation_matrix[1,0],z.rotation_matrix[0,0])),'severity_level':int(z.severity_level)} for z in fences]}
+
     def bootstrap(self):
         pipeline=self.pipeline;latest=None if pipeline is None else pipeline.last_state
         halo_status=None if self.halo is None else self.halo.status()
@@ -370,7 +381,7 @@ class BrowserRuntime:
                                 'set_start_goal':True,'set_geofences':True,'select_source':True},
                 'replay':{'frame_count':self.frame_count,'current_frame':self.current_frame,
                           'current_time':None if latest is None else latest.timestamp,'seeking':self.seek_target is not None},
-                'session_id':self.session_id,'hardware_verified':False,
+                'session_id':self.session_id,'hardware_verified':False,'zones_in_force':self.zones_in_force(),
                 'halo':None if halo_status is None else halo_status['virtual'],'halo_transport':halo_status,
                 'recording':None if self.recorder is None else self.recorder.status(),'frame_errors':self.frame_errors.status(),
                 'close_warning':self.close_warning,

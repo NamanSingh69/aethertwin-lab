@@ -112,8 +112,8 @@ def test_a_mistyped_key_is_an_error_not_a_missing_score(tmp_path):
 
 
 def runbook_commands(placeholders):
-    """{(script, mode or name of the output): (positionals, {flag: value})} of the scoring commands of docs/LAB_DAY.md."""
-    text=(ROOT/'docs/LAB_DAY.md').read_text(encoding='utf-8');found=[]
+    """{(script, mode or name of the output): (positionals, {flag: value})} of the scoring commands of docs/SCORING.md and the runbook."""
+    text='\n'.join((ROOT/'docs'/name).read_text(encoding='utf-8') for name in ('SCORING.md','LAB_DAY.md'));found=[]
     for block in re.findall(r'^```powershell[ \t]*\n(.*?)^```',text.replace('\r\n','\n'),re.S|re.M):
         for line in block.splitlines():
             if not re.search(r'tools/(score_landmarks|score_tracks|change_report)\.py',line):continue

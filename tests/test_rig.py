@@ -297,3 +297,15 @@ def test_record_passes_the_quiet_switch_to_the_recorder(tmp_path):
         assert r.record(f'push_{int(quiet)}',30,'mobile',quiet=quiet)==0
         (local,)=[c for c in runner.calls if c['stream']];assert ('--quiet' in local['cmd'])==quiet
     args=rig.build_parser().parse_args(['record','push','--duration','30','--motion','mobile','--quiet']);assert args.quiet
+
+
+def test_a_profile_given_by_hand_must_be_readable(tmp_path):
+    def start(*config):
+        runner=FakeRunner(('systemctl',node()));out=[]
+        code=rig.main(['--pi',PI,*config,'node','start','--live'],runner=runner,out=out.append,sleep=lambda s:None,root=tmp_path,state=tmp_path/'.local'/'rig.json');return code,runner.calls,' '.join(out)
+    measured(tmp_path);(tmp_path/'config').mkdir(exist_ok=True)  # the default calibration is measured, the named profile is not usable
+    (tmp_path/'config'/'broken.yaml').write_text('live: [1,\n');(tmp_path/'config'/'bare.yaml').write_text('live:\n  camera: true\n')
+    for name in ('config/missing.yaml','config/broken.yaml','config/bare.yaml',''):
+        code,calls,text=start('--config',name);assert code==2 and not calls and '--config' in text,name
+    assert start()[1]  # without --config the defaults still apply when the profile cannot be read
+    (tmp_path/'config'/'own.yaml').write_text(f'live:\n  calibration: {rig.DEFAULT_CALIBRATION}\n  lidar_ip: 192.168.1.62\n');assert start('--config','config/own.yaml')[1]

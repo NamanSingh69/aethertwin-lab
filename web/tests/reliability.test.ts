@@ -91,3 +91,56 @@ describe("explainer live-state polling", () => {
     expect(livePollingEnabled(false)).toBe(true);
   });
 });
+
+describe("SceneStream drop counter", () => {
+  it("counts only frames that are never shown", () => {
+    let worker: any;
+    vi.stubGlobal(
+      "Worker",
+      class {
+        onmessage: ((event: { data: unknown }) => void) | null = null;
+        constructor() {
+          worker = this;
+        }
+        postMessage() {}
+        terminate() {}
+      },
+    );
+    let socket: any;
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        static OPEN = 1;
+        readyState = 1;
+        constructor() {
+          socket = this;
+        }
+        send() {}
+        close() {}
+      },
+    );
+    vi.stubGlobal("window", { location: { href: "http://studio.test/" } });
+    vi.stubGlobal("location", { protocol: "http:", href: "http://studio.test/" });
+    let shown = 0;
+    const stream = new SceneStream("/ws/v2/scene", () => shown++, () => {});
+    const arrive = () => socket.onmessage({ data: new ArrayBuffer(8) });
+    const decoded = () => worker.onmessage({ data: { type: "frame", frame: {} } });
+    arrive();
+    arrive(); // waits for the decoder
+    decoded();
+    decoded();
+    expect([shown, stream.dropped]).toEqual([2, 0]);
+    arrive();
+    arrive();
+    arrive(); // replaces the one that waits
+    decoded();
+    decoded();
+    expect([shown, stream.dropped]).toEqual([4, 1]);
+    // A failed decode discards the waiting frame too.
+    arrive();
+    arrive();
+    worker.onmessage({ data: { type: "resync", message: "gap" } });
+    expect([shown, stream.dropped]).toEqual([4, 2]);
+    stream.close();
+  });
+});

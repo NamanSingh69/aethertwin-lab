@@ -175,6 +175,8 @@ class ForwardControlPlane:
                 "action": action,
                 "payload": payload,
             }
+            if "session_id" in data:
+                command["session_id"] = data["session_id"]
             return self.runtime.invoke("command", command)
         except Exception as exc:
             return reject(self.runtime.safe_error(exc))
@@ -336,6 +338,15 @@ class GatewayRuntime:
                 for name in names
                 if name in self._cache
             }
+            # Only while they belong to the newest revision known here; an older upstream does not report them.
+            if "zones_in_force" in self._cache:
+                zones = self._cache["zones_in_force"]
+                current = (
+                    self._connected
+                    and isinstance(zones, dict)
+                    and zones.get("revision") == self._cache.get("control_revision")
+                )
+                details["zones_in_force"] = copy.deepcopy(zones) if current else None
             upstream_error = self._cache.get("error")
             transport_error = self._error
             asset_error = self._asset_error
@@ -705,6 +716,8 @@ class GatewayRuntime:
 
     async def _sync_assets(self, url, revision):
         if self._asset_revision == revision:
+            with self._lock:
+                self._asset_error = None
             return
         path, _ = self._asset_path(url)
         if not path.endswith("/manifest.json"):

@@ -195,6 +195,8 @@ def _form(runbook):
                _grid(('No.','Name','From','To','Tape (mm)','Tape, second reading (mm)','Photos'),spans,'spans',(6,18,17,17,15,17,10)))
     marks=[f'<tr><td>{i}</td><td></td><td>{i}</td><td></td></tr>' for i in range(1,11)]
     out.append('<h2>Floor marks: distance from the start mark</h2>'+_grid(('Walk waypoint','Distance (m)','Radial mark','Distance (m)'),marks,widths=(18,32,18,32)))
+    ends=[f'<tr><td>{n}</td><td></td><td></td></tr>' for n in ('Walk line, start','Walk line, end','Crossing line, start','Crossing line, end','Carton edge, far away')]
+    out.append('<h2>Line ends, from the L2 with the cart on the start mark</h2>'+_grid(('Point','Ahead (m)','Left (m), right is minus'),ends,'ends',widths=(40,30,30)))
     timed=_need([t for s in runbook['steps'] if (t:=_table(s['todo'],['Seconds','Action']))],'the timed table | Seconds | Action | of the walk recording')[0]
     out.append('<h2>Walk recording: what really happened</h2>'+_grid(('Seconds','Action','Really started at (s)','People'),
         [f'<tr><td>{_inline(a)}</td><td>{_inline(b)}</td><td></td><td></td></tr>' for a,b in timed],widths=(14,54,20,12)))
@@ -222,7 +224,7 @@ def _floor(runbook):
     draw+=[line(103,166,103,188,1.8),'<path d="M103 190v9h-11" fill="none" stroke="#000" stroke-width="1.8"/>',
            words(108,183,'Start mark',bold=True),words(108,189,'L of tape at one wheel,'),words(108,195,'line along the side,'),words(108,201,'arrow for the heading')]
     draw.append(words(5,206,'Not to scale.'))
-    return (f'<section id="floor"><h1>Floor tape plan (step {step["n"]})</h1><svg viewBox="0 0 170 210" width="170mm" height="210mm" role="img" aria-label="Floor tape plan seen from above" '
+    return (f'<section id="floor"><h1>Floor tape plan (step {step["n"]})</h1><svg viewBox="0 0 170 210" width="158mm" height="195mm" role="img" aria-label="Floor tape plan seen from above" '
             f'font-family="Arial">{"".join(draw)}</svg>{markdown(step["todo"])}</section>')
 
 

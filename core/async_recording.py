@@ -6,9 +6,9 @@ from .bounded_acquisition import frame_bytes
 
 
 class AsyncRecorder:
-    def __init__(self,recorder,max_frames=8,max_bytes=64*1024*1024,required=True):
+    def __init__(self,recorder,max_frames=8,max_bytes=64*1024*1024,required=True,close_seconds=30.):
         if min(max_frames,max_bytes)<1:raise ValueError('Recording budgets must be positive')
-        self.recorder=recorder;self.max_frames=int(max_frames);self.max_bytes=int(max_bytes);self.required=bool(required)
+        self.recorder=recorder;self.max_frames=int(max_frames);self.max_bytes=int(max_bytes);self.required=bool(required);self.close_seconds=float(close_seconds)
         self._cv=threading.Condition();self._pending=deque();self._bytes=0;self._inflight_bytes=0
         self._closed=False;self._error=None;self.written=0;self.dropped=0;self.peak_bytes=0
         self._thread=threading.Thread(target=self._run,name='raw-frame-recorder',daemon=False);self._thread.start()
@@ -38,11 +38,17 @@ class AsyncRecorder:
                     with self._cv:self._inflight_bytes=0
         except BaseException as exc:
             with self._cv:
-                self._error=exc;self.dropped+=len(self._pending);self._pending.clear();self._bytes=0
+                self._error=exc;self.dropped+=len(self._pending)+1;self._pending.clear()  # +1: the frame being written
+                self._bytes=0
         finally:
             try:self.recorder.close()
             except BaseException as exc:
                 with self._cv:self._error=exc
+            on_disk=getattr(self.recorder,'count',None)
+            if type(on_disk) is int:
+                with self._cv:
+                    if self._error is not None:self.dropped+=self.written-on_disk  # accepted by the recorder, lost before the disk
+                    self.written=on_disk
             path=getattr(self.recorder,'path',None)
             if path is not None:
                 try:
@@ -62,6 +68,8 @@ class AsyncRecorder:
 
     def close(self):
         with self._cv:self._closed=True;self._cv.notify_all()
-        self._thread.join(timeout=30)
-        if self._thread.is_alive():raise RuntimeError('Raw recorder failed to stop')
+        self._thread.join(timeout=self.close_seconds)
+        if self._thread.is_alive():
+            with self._cv:self._error=self._error or RuntimeError('Recording was not written out in time; raw recording is incomplete')
+            raise RuntimeError('Raw recorder failed to stop')
         if self._error is not None and self.required:raise RuntimeError('Raw recording is incomplete') from self._error

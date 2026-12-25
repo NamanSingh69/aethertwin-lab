@@ -132,3 +132,10 @@ def test_a_lidar_only_commissioning_scan_is_not_failed_for_the_bring_up_node(tmp
     assert calibrated_node()['status']=='FAIL'
     accepted=calibrated_node('--lidar-only')
     assert accepted['status']=='WARN' and 'LiDAR-only' in accepted['hint']
+
+
+@pytest.mark.parametrize('text',['{"complete": true, "dropped','[]',''])
+def test_an_unreadable_recording_status_is_not_taken_as_complete(tmp_path,text):
+    recording=write_recording(tmp_path/'torn');(recording/'recording_status.json').write_text(text,encoding='utf-8')
+    code,checks,_=run(recording,'stationary',tmp_path)
+    assert code==2 and checks['recorder complete']['status']=='FAIL' and checks['recorder complete']['hint']

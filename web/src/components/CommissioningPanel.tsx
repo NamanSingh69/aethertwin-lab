@@ -96,6 +96,8 @@ export function CommissioningPanel({
       null,
     ),
     [error, setError] = useState(""),
+    /** Why the last start or cancel failed; polling must not clear it. */
+    [jobError, setJobError] = useState(""),
     [busy, setBusy] = useState(false);
   const [kind, setKind] = useState<JobKind>("discovery"),
     [sourceId, setSource] = useState(""),
@@ -150,7 +152,7 @@ export function CommissioningPanel({
   );
   const mutate = async (url: string, payload?: unknown) => {
     setBusy(true);
-    setError("");
+    setJobError("");
     try {
       const job = await requestJSON<CommissioningJob>(url, {
         method: "POST",
@@ -162,9 +164,12 @@ export function CommissioningPanel({
       });
       if (!mounted.current) return;
       setSelectedJob(job.id);
-      await refresh();
+      // The job was accepted: a failed reload here is a polling error, not the job's.
+      await refresh().catch((cause) => {
+        if (mounted.current) setError(String(cause));
+      });
     } catch (cause) {
-      if (mounted.current) setError(String(cause));
+      if (mounted.current) setJobError(String(cause));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -358,6 +363,11 @@ export function CommissioningPanel({
             <h3>Job evidence</h3>
             <span>{inventory?.jobs.length ?? 0} retained in history</span>
           </div>
+          {jobError && (
+            <p className="commission-error" role="alert">
+              {jobError}
+            </p>
+          )}
           {error && (
             <p className="commission-error" role="alert">
               {error}

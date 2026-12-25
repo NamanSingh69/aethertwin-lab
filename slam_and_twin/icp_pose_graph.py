@@ -176,6 +176,8 @@ class ICPPoseGraph:
         # (it was rebuilt for every candidate: ~25% of commissioning time on real L2 data). Prepared on first use,
         # so a scan that is never registered fails exactly where it did before.
         cache=[]
+        # Kept aside until every check has passed: a rejected scan must leave no constraint on an index the next scan takes.
+        edges=[];anchors=[];diagnostics=self.last_diagnostics
         def source():
             if not cache:cache.append(prepare_reference(cloud,self.voxel_size))
             return cache[0]
@@ -186,12 +188,12 @@ class ICPPoseGraph:
             relative=inverse(self.poses[-1])@guess
             T,diag=point_to_plane_icp(cloud,None,relative,voxel=self.voxel_size,reference=self.keyframe_reference(-1),source_reference=source())
             if diag['fitness']<.15:raise ValueError("Odometry lost: insufficient reliable overlap")
-            pose=self.poses[-1]@T;self.last_diagnostics=diag
-            self.edges.append((len(self.clouds)-1,len(self.clouds),T,diag['information']))
+            pose=self.poses[-1]@T;diagnostics=diag
+            edges.append((len(self.clouds)-1,len(self.clouds),T,diag['information']))
             candidates=[j for j in range(max(0,len(self.clouds)-20)) if np.linalg.norm(pose[:3,3]-self.poses[j][:3,3])<self.loop_distance]
             for j in candidates[:self.max_loop_candidates]:
                 loop,ld=point_to_plane_icp(cloud,None,inverse(self.poses[j])@pose,voxel=self.voxel_size,reference=self.keyframe_reference(j),source_reference=source())
-                if ld['fitness']>.55 and ld['rmse']<.12:self.edges.append((j,len(self.clouds),loop,ld['information']))
+                if ld['fitness']>.55 and ld['rmse']<.12:edges.append((j,len(self.clouds),loop,ld['information']))
         if self.reference is not None:
             # The global map is measured commissioning data, never a simulator
             # scene mesh. It removes scan-pattern-dependent incremental drift.
@@ -203,11 +205,12 @@ class ICPPoseGraph:
             if np.linalg.norm(correction[3:])>1. or np.linalg.norm(correction[:3])>.4:
                 raise ValueError("Static-map correction exceeds localization trust region")
             pose=anchored
-            self.anchors.append((len(self.clouds),pose.copy(),anchor_diag['information'].copy()))
-            self.last_diagnostics={**self.last_diagnostics,'map_fitness':anchor_diag['fitness'],
+            anchors.append((len(self.clouds),pose.copy(),anchor_diag['information'].copy()))
+            diagnostics={**diagnostics,'map_fitness':anchor_diag['fitness'],
                 'map_rmse':anchor_diag['rmse'],'map_information_rank':anchor_diag['information_rank'],
                 'map_anchored':True,'map_correction_m':float(np.linalg.norm(correction[3:]))}
         pose=_rigid_transform(pose)
+        self.edges.extend(edges);self.anchors.extend(anchors);self.last_diagnostics=diagnostics
         self.clouds.append(cloud);self._references.append(cache[0] if cache else None);self.poses.append(pose);self.total_scans+=1
         if self.max_keyframes is not None and len(self.clouds)>self.max_keyframes:
             drop=len(self.clouds)-self.max_keyframes

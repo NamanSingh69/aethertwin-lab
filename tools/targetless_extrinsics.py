@@ -338,8 +338,8 @@ def verdict(report,limits):
         status='POOR_FIT' if status=='PLAUSIBLE' else status
         reasons.append(f"fitness {fit['fitness']:.2f} (>= {limits['min_fitness']}) / inlier RMSE {fit['inlier_rmse_m'] if fit['inlier_rmse_m'] is None else round(fit['inlier_rmse_m'],4)} m (<= {limits['max_rmse']})")
     sp=report['spread']['temporal_subsets'];parts={'rotation':None,'translation':None}
-    if sp is None:reasons.append('no time-block subsets: spread unknown')
-    else:
+    checked=sp is not None and sp['runs']>1
+    if checked:
         parts={'rotation':sp['rotation_max_deg']<=limits['max_spread_deg'],'translation':sp['translation_max_mm']<=limits['max_spread_mm']}
         if not all(parts.values()):
             status='INCONSISTENT' if status=='PLAUSIBLE' else status
@@ -352,6 +352,9 @@ def verdict(report,limits):
     offset=float(np.linalg.norm(report['camera_origin_in_lidar_m']))
     if offset>limits['max_offset']:
         status='IMPLAUSIBLE' if status=='PLAUSIBLE' else status;reasons.append(f'camera {offset:.2f} m from the LiDAR origin (> {limits["max_offset"]} m)')
+    if not checked:
+        status='UNCHECKED' if status=='PLAUSIBLE' else status
+        reasons.append(f"fewer than two time blocks gave a result ({sp['runs'] if sp else 0}): the spread is unknown, so the estimate is not checked (needs --subsets 2 or more and a recording long enough)")
     g=report['from_guess']
     if g['translation_norm_m']>limits['max_guess_m'] or g['rotation_deg']>limits['max_guess_deg']:
         reasons.append(f"warning: {g['translation_norm_m']*100:.1f} cm / {g['rotation_deg']:.1f} deg from the tape guess (check the guess or the result)")
@@ -362,15 +365,19 @@ def verdict(report,limits):
 def load_recording(path,*,start_s=0.,duration_s=None,depth_frames=30,intrinsics=None):
     """LiDAR sweeps, up to `depth_frames` evenly spaced depth images (metres) and the camera intrinsics of a raw recording."""
     from ingestion.recorder_replayer import ReplaySource
-    source=ReplaySource(path);total=len(source);stride=max(1,total//max(1,depth_frames));lidar=[];depth=[];info={'frames_in_recording':total}
+    source=ReplaySource(path);total=len(source);lidar=[];depth=[];info={'frames_in_recording':total}
     K=dist=None;image_size=None;t0=None;poses=[];units=None;alignment=None;camera_frame=None;intrinsics_source=None;rgb=None
     if intrinsics:
         data=json.loads(Path(intrinsics).read_text(encoding='utf-8'));K=np.asarray(data['K'],float);dist=np.asarray(data.get('distortion',[0]*5),float)
         intrinsics_source=str(intrinsics);camera_frame='as given by --intrinsics'
+    outside=lambda rel:rel<start_s or (duration_s is not None and rel>start_s+duration_s);chosen=total
+    if start_s>0 or duration_s is not None:  # count the window first, without unpacking its images
+        source.skip=('rgb','depth');times=[frame.timestamp for frame in source];source.skip=();chosen=sum(not outside(t-times[0]) for t in times)
+    stride=max(1,chosen//max(1,depth_frames))
     try:
-        for index,frame in enumerate(source):
-            t0=frame.timestamp if t0 is None else t0;rel=frame.timestamp-t0
-            if rel<start_s or (duration_s is not None and rel>start_s+duration_s):continue
+        for frame in source:
+            t0=frame.timestamp if t0 is None else t0
+            if outside(frame.timestamp-t0):continue
             lidar.append(np.asarray(frame.lidar_points[:,:3],np.float32));poses.append(np.asarray(frame.sensor_pose_world,float))
             if K is None:
                 validation=(frame.diagnostics.get('camera_calibration_validation') or {});color=validation.get('color') or {};dep=validation.get('depth') or {}
@@ -383,7 +390,7 @@ def load_recording(path,*,start_s=0.,duration_s=None,depth_frames=30,intrinsics=
                 elif frame.calibration is not None:
                     K=np.asarray(frame.calibration.K,float);dist=np.asarray(frame.calibration.distortion,float)
                     intrinsics_source=f'recorded calibration {frame.calibration.calibration_id}';camera_frame='colour optical frame (recorded calibration)'
-            if frame.depth is not None and index%stride==0 and len(depth)<depth_frames:
+            if frame.depth is not None and (len(lidar)-1)%stride==0 and len(depth)<depth_frames:
                 d=np.asarray(frame.depth,np.float32)
                 if units is None:units=depth_units(d)
                 depth.append(d*np.float32(units[0]));image_size=[int(d.shape[1]),int(d.shape[0])]

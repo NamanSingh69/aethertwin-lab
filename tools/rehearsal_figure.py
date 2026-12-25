@@ -56,7 +56,7 @@ def caption(run,s):
     return (f"\n## {NAME}\n\n**What:** the parked live service run by `tools/rehearse_live.py` for {s.get('monitored_span_s',0)/60:.0f} minutes "
         f"on the real bench recording `{Path(str(s.get('recording',''))).name}` replayed over the real raw-sensor transport on loopback "
         f"(commit {s.get('commit','?')}): {s.get('verdict','')}; processing p50 {pm.get('p50',float('nan')):.0f} ms / p95 {pm.get('p95',float('nan')):.0f} ms "
-        f"per frame against the 35 ms target (not met); memory {mem.get('first',0):.0f} -> {mem.get('last',0):.0f} MB; "
+        f"per frame against the 35 ms target ({'met' if pm.get('p95',float('nan'))<=35 else 'not met'}); memory {mem.get('first',0):.0f} -> {mem.get('last',0):.0f} MB; "
         f"{(tr.get('bytes') or 0)/1e9:.2f} GB over {tr.get('segments')} transport segment(s). Source: `{run.name}/summary.json`.\n\n"
         "**Does NOT show:** Wi-Fi delay or loss, the Pi, a measured camera-LiDAR calibration (a placeholder was used), a "
         "commissioned twin of the lab (built from the same bench recording with an assumed LiDAR height), or moving people: "

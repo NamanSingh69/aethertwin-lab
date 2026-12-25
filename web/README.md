@@ -76,6 +76,10 @@ Headless runs use SwiftShader WebGL; they check behaviour, not GPU frame rates.
   calibration or poses. Live jobs remain unavailable without exclusive rig
   ownership; pausing acquisition alone is insufficient. Viewer sessions inspect
   evidence; only operators start/cancel jobs. No browser-supplied paths are sent.
+- The zone editor starts and reloads from bootstrap `zones_in_force` (never from a scene:
+  none is published while paused), checks it again on Apply and sends the revision the
+  list was loaded with, so a list built on older zones is refused. No answer from the
+  service, or an older service without the field: Apply stays off and the dialog says why.
 - Zone distance is the signed distance from the selected entity **center** to
   the oriented zone boundary, not object-body clearance. Negative means inside.
 - Descriptors show all ten reported measurements; missing uncertainty/shapes

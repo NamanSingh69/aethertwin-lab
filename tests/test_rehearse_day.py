@@ -23,7 +23,7 @@ def test_no_command_can_reach_the_real_folders(tmp_path):
         text=d.local(line);assert 'USERPROFILE' not in text and '<DRIVE>' not in text,line
         for real in ('config/calibration_extrinsics_640x400.json','reports/lab_jan27','reports\\lab_jan27','artifacts/jan27','artifacts\\jan27','reports/change_report/jan27'):
             assert all(m.start()>0 and text[m.start()-1] in '/\\' for m in re.finditer(re.escape(real),text)),(real,text)
-        assert not re.search(r'robocopy config\b',text)
+        assert not re.search(r'Copy-Item config\b',text)
 
 
 def test_the_capture_key_is_not_in_the_day_record(tmp_path):
@@ -59,3 +59,9 @@ def test_a_full_disk_is_said_even_when_the_report_has_no_room(tmp_path,monkeypat
     def full(*a,**k):raise OSError(28,'No space left on device')
     monkeypatch.setattr(Path,'write_text',full);assert finish(tmp_path,report) is False;said=capsys.readouterr().out
     assert said.count('the disk is full')==2 and 'could not be written' in said and not (tmp_path/'capture_report.json').exists()
+
+
+def test_the_stand_in_rig_answers_with_the_state_the_real_one_has(tmp_path):
+    d=day(tmp_path)
+    for live,mode in ((False,'bring-up'),(True,'LIVE')):
+        d.rig.live=live;s=d.rig.node_state();assert isinstance(s,tool.rig.NodeState) and s.running and s.camera and s.mode==mode and not s.service

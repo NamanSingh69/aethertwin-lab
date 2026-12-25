@@ -6,11 +6,11 @@ Suites (one GPU class per invocation, results saved under reports/modal/):
             and full simulator pipeline runs on CUDA and on the container CPU
   pytest    regression suite installed from requirements-ubuntu-cuda.lock, plus a CUDA smoke
   sweep     CUDA pipeline over several simulator seeds (one container per seed)
-  stability one long CUDA pipeline run (wall-clock --duration seconds)
+  stability one long CUDA pipeline run (wall-clock --duration seconds, at most 1050)
 
 Usage (Modal client on Python 3.12, credentials from the active Modal profile):
   modal run tools/modal_bench.py --suite smoke --gpu T4
-  modal run tools/modal_bench.py --suite sweep --gpu L4 --seeds 7,101,102,201,202 --max-usd 2
+  modal run tools/modal_bench.py --suite sweep --gpu L4 --seeds 7,101,102,201,202 --max-usd 3
 
 The image is built from the hash-locked CUDA requirements; the repository is added
 at container start and copied to /tmp before running, so the source is never changed.
@@ -35,7 +35,8 @@ GPUS=('T4','L4','A10')
 # Modal list prices in USD per second (modal.com/pricing, read 2026-10-30).
 GPU_USD_PER_S={'T4':0.000164,'L4':0.000222,'A10':0.000306}
 CPU_CORES=4;MEMORY_GIB=16;CPU_USD_PER_CORE_S=0.0000131;MEMORY_USD_PER_GIB_S=0.00000222
-TIMEOUT_S=20*60
+TIMEOUT_S=20*60;PIPELINE_TIMEOUT_S=TIMEOUT_S-90
+MAX_DURATION_S=PIPELINE_TIMEOUT_S-60  # start-up and shutdown took 7 s in the 900 s run; the rest is reserve
 LIMITS=('Modal cloud GPU running the synthetic simulator (virtual sensors). Not an RTX laptop, A2000, '
     'Raspberry Pi or lab result; simulated sensors are not physical accuracy. Any A2000 scaling is an unverified estimate.')
 IGNORE=['.git','.venv','.venv-*','.local','.claude','web/node_modules','web/test-results','web/playwright-report',
@@ -86,7 +87,7 @@ class Bench:
         output=Path(f'/tmp/runs/{device}-{seed}-{int(time.time())}')
         command=[sys.executable,'main.py','--mode','sim','--device',device,'--headless','--seed',str(seed),'--threads',str(threads),'--output',str(output)]
         command+=['--duration',str(duration)] if duration else ['--max-frames',str(frames)]
-        began=time.monotonic();result=subprocess.run(command,cwd=WORK,capture_output=True,text=True,timeout=TIMEOUT_S-90)
+        began=time.monotonic();result=subprocess.run(command,cwd=WORK,capture_output=True,text=True,timeout=PIPELINE_TIMEOUT_S)
         report=json.loads((output/'benchmark.json').read_text()) if (output/'benchmark.json').exists() else {}
         keep=('frames','wall_seconds','end_to_end_fps','processing_latency_ms','module_latency_ms','mean_processing_fps','rss_mb','dropped_snapshots',
             'occupancy_cells','presentation_queue','input_mode','hardware_validation')
@@ -177,12 +178,16 @@ def _cpu_model():
 def main(suite:str='smoke',gpu:str='T4',seeds:str='7',frames:int=60,repeats:int=200,duration:float=900.,max_usd:float=1.,
          out:str='reports/modal'):
     if gpu not in GPUS:raise SystemExit(f'--gpu must be one of {GPUS}')
+    if suite=='stability' and not 0<duration<=MAX_DURATION_S:
+        raise SystemExit(f'--duration must be above 0 and at most {MAX_DURATION_S} s (the container stops the run after that); nothing launched.')
     seed_list=[int(s) for s in seeds.split(',') if s.strip()]
     containers=len(seed_list) if suite=='sweep' else 1
     expected={'smoke':240,'latency':900,'pytest':600,'sweep':600,'stability':duration+240}[suite]
-    upper=estimate_usd(gpu,TIMEOUT_S,containers)
+    # Every remote call has its own timeout: `environment` first, then those of the suite.
+    calls=1+{'smoke':2,'latency':3,'pytest':1,'sweep':len(seed_list),'stability':1}[suite]
+    upper=estimate_usd(gpu,TIMEOUT_S,calls)
     print(f'{suite} on {gpu}: expected about ${estimate_usd(gpu,expected,containers)}, upper bound ${upper} '
-        f'({containers} container(s) x {TIMEOUT_S//60} min timeout)')
+        f'({calls} remote calls x {TIMEOUT_S//60} min timeout)')
     if upper>max_usd:raise SystemExit(f'Upper-bound cost ${upper} exceeds --max-usd {max_usd}; nothing launched.')
     bench=Bench.with_options(gpu=gpu)();started=time.monotonic()
     results={'environment':bench.environment.remote()}

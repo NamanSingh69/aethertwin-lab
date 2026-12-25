@@ -33,7 +33,9 @@ Set-Content -Path $config -Value $text -Encoding ascii
 # This elevated account is an administrator, and Windows OpenSSH reads administrators' keys only from here.
 $keys="$env:ProgramData\ssh\administrators_authorized_keys"
 $existing=if(Test-Path $keys){Get-Content $keys}else{@()}
-if($existing -notcontains $key){Add-Content -Path $keys -Value $key -Encoding ascii}
+if($existing -notcontains $key){$existing=@($existing)+$key}
+# Written whole: every key gets its own line, and a file saved as UTF-16 (which sshd cannot read) becomes ASCII.
+Set-Content -Path $keys -Value $existing -Encoding ascii
 icacls $keys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null
 Restart-Service sshd
 

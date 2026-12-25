@@ -54,7 +54,8 @@ Nothing is marked hardware-verified until those are measured.
 One-document summary: [case study](docs/CASE_STUDY.md); what comes next (full-room twin, autonomous rover):
 [future work](docs/FUTURE_WORK.md).
 
-The bundled simulation and replay run today. See [current status](docs/PROJECT_STATUS.md),
+The bundled simulation and replay run today. The whole project on one page, with what is left:
+[start here](docs/START_HERE.md). See [current status](docs/PROJECT_STATUS.md),
 [repository structure](docs/REPOSITORY_STRUCTURE.md), and the
 [Pi/Windows deployment handoff](docs/RASPBERRY_PI_WINDOWS.md). Historical Jetson
 plans and test evidence are retained for provenance, not active setup.

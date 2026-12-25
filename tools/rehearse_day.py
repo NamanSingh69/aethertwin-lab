@@ -33,12 +33,12 @@ class LocalRig(rig.Rig):
     """rig.py record with a node that is already there."""
     live=False
     def calibration_problem(self):return None
-    def node_state(self):return type('State',(),{'running':True,'bringup':not self.live,'service':False,'active':'active','mode':'live' if self.live else 'bring-up','procs':((os.getpid(),'replay'),)})()
+    def node_state(self):return rig.NodeState(active='active',procs=((os.getpid(),'replay' if self.live else 'replay --bringup'),))  # the real class, so that it never lags behind
 
 
 class Day:
     def __init__(self,out,path,seconds,recordings,port=None):
-        self.out=out;self.path=path;self.seconds=seconds;self.recordings=recordings;self.rows=[];self.node=None;self.port=free_port();self.http=free_port()
+        self.out=out;self.path=path;self.seconds=seconds;self.recordings=recordings;self.rows=[];self.short=False;self.node=None;self.port=free_port();self.http=free_port()
         for name in ('home/aethertwin_rec','drive','reports','config','artifacts'):(out/name).mkdir(parents=True)
         self.key=out/'capture.key';self.key.write_text(secrets.token_hex(32)+'\n',encoding='ascii');self.config=out/'hotspot.yaml';self.write_config(self.config)
         self.rig=LocalRig('replay@127.0.0.1',config=self.config,rec_root=out/'home/aethertwin_rec');self.python=sys.executable
@@ -62,7 +62,7 @@ class Day:
         for old,new in (('$env:USERPROFILE',str(self.out/'home')),('.venv-gpu\\Scripts\\python.exe',f"& '{self.gpu}'"),('.venv\\Scripts\\python.exe',f"& '{self.python}'"),
                 ('reports\\lab_jan27',str(self.out/'reports')),('reports/lab_jan27',(self.out/'reports').as_posix()),('reports/change_report/jan27_parked',(self.out/'reports/change').as_posix()),
                 (CALIBRATION,(self.out/CALIBRATION).as_posix()),('artifacts\\jan27',str(self.out/'artifacts/jan27')),('artifacts/jan27',(self.out/'artifacts/jan27').as_posix()),
-                ('robocopy config ',f"robocopy {self.out/'config'} "),('config/profiles/hotspot.yaml',self.config.as_posix()),('<DRIVE>',str(self.out/'drive'))):line=line.replace(old,new)
+                ('Copy-Item config\\',f"Copy-Item {self.out/'config'}\\"),('config/profiles/hotspot.yaml',self.config.as_posix()),('<DRIVE>',str(self.out/'drive'))):line=line.replace(old,new)
         return line
     def run(self,lang,line):
         """Called by the guide in place of its own run. Returns the exit code."""
@@ -75,8 +75,7 @@ class Day:
         elif lab_guide.service(line):code,how=self.live(self.local(line))
         elif 'tools/score_tracks.py' in line:how='not run on its own: score_session.py runs the same scores below';code=0
         else:
-            if 'score_landmarks.py' in line:self.fill_spans()
-            if 'session.json' in line and '--example' not in line:self.fill_session()
+            if 'session.json' in line and '--example' not in line:self.fill_spans();self.fill_session()
             code=lab_guide.run(lang,self.local(line))
         self.rows.append({'step':self.guide.state['step'],'command':line,'how':how,'exit':code,'seconds':round(time.time()-began,1)});self.save();return code
     def record(self,words):
@@ -134,6 +133,8 @@ class Day:
         def ask(question):
             asked.append(question);name=re.search(r'(\w+) = $',question)
             if name:return 'E:' if name[1]=='DRIVE' else self.guess if name[1]=='CAM_GUESS' else VALUES[name[1]]
+            if 'short day' in question:return 's' if self.short else ''
+            if self.short and question.startswith('\nNext: '):return 's'  # the map and the scores are made at home
             if 'calibrated, [l]' in question:return self.path[0]
             if question.startswith('Only if'):return 'y' if self.path=='calibrated' and self.accepting() else ''
             return 'y' if question.startswith('[y]') else ''
@@ -190,17 +191,17 @@ def faults(day):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--path',choices=['lidar-only','calibrated'],default='lidar-only');p.add_argument('--faults',action='store_true');p.add_argument('--seconds',type=float,default=57.,help='longest recording; a live run gets half as much again')
+    p.add_argument('--path',choices=['lidar-only','calibrated'],default='lidar-only');p.add_argument('--faults',action='store_true');p.add_argument('--short',action='store_true',help='the short day: record, check, back up');p.add_argument('--seconds',type=float,default=57.,help='longest recording; a live run gets half as much again')
     p.add_argument('--recordings',type=Path,default=HOME/'aethertwin_rec');p.add_argument('--wrong-twin',type=Path,help='for --faults: the twin of a place the parked recording was not made in');a=p.parse_args(argv)
     for name in (PARKED,PUSH,ON_MARK,ELSEWHERE):
         if not (a.recordings/name/'manifest.json').is_file():p.error(f'needs the recording {a.recordings/name}')
     if a.faults and not a.wrong_twin:p.error('--faults needs --wrong-twin')
     out=HOME/'aethertwin_rehearsals'/time.strftime('day_%Y%m%d_%H%M%S');acquire_lock(out);day=None
     try:
-        day=Day(out,a.path,a.seconds,a.recordings);day.wrong_twin=a.wrong_twin;began=time.time();print(f'Rehearsal in {out}',flush=True)
+        day=Day(out,a.path,a.seconds,a.recordings);day.wrong_twin=a.wrong_twin;day.short=a.short;began=time.time();print(f'Rehearsal in {out}',flush=True)
         if a.faults:ok=all(r['as_expected'] for r in faults(day))
         else:
-            ok=day.go();table=['# Rehearsal of the lab day: '+a.path,'','Recorded and simulated data over loopback. Not a lab result.','','| Step | Command | Exit | Seconds | |','|---|---|---|---|---|']
+            ok=day.go();table=['# Rehearsal of the lab day: '+a.path+(', the short day' if a.short else ''),'','Recorded and simulated data over loopback. Not a lab result.','','| Step | Command | Exit | Seconds | |','|---|---|---|---|---|']
             table+=[f"| {r['step']} | `{r['command'][:150].replace('|','/')}` | {r['exit']} | {r['seconds']:.0f} | {r['how'] if r['how']!='ran' else ''} |" for r in day.rows];(out/'summary.md').write_text('\n'.join(table)+'\n',encoding='utf-8')
         print(f"{'Reached the end' if ok else 'NOT as planned'} after {(time.time()-began)/60:.0f} min. {out}");return 0 if ok else 1
     finally:

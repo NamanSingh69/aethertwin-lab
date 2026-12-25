@@ -6,9 +6,9 @@ import pytest
 DEV={'http://127.0.0.1:5173','http://localhost:5173'}
 
 
-def launch(monkeypatch,tmp_path,*flags):
+def launch(monkeypatch,tmp_path,*flags,seen=None):
     """command_center.__main__ with the model, service and server replaced; returns the origins create_app received."""
-    seen={}
+    seen={} if seen is None else seen
     def fake(name,**attributes):
         module=types.ModuleType(name);module.__dict__.update(attributes);monkeypatch.setitem(sys.modules,name,module)
     fake('torch',set_num_threads=lambda n:None,cuda=SimpleNamespace(is_available=lambda:False))
@@ -16,7 +16,7 @@ def launch(monkeypatch,tmp_path,*flags):
     runtime=SimpleNamespace(recordings={},twin_path=tmp_path,asset_root=tmp_path,error=None,close=lambda:None)
     fake('command_center.runtime',BrowserRuntime=lambda *a,**k:runtime)
     fake('command_center.service',create_app=lambda *a,**k:seen.update(k),SceneHub=lambda *a:None)
-    fake('command_center.commissioning',CommissioningManager=lambda *a,**k:None)
+    fake('command_center.commissioning',CommissioningManager=lambda *a,**k:seen.update(k))
     monkeypatch.setenv('OMP_NUM_THREADS','1');monkeypatch.setenv('MKL_NUM_THREADS','1')
     from command_center.__main__ import main
     main(['--device','cpu','--output',str(tmp_path),*flags])
@@ -44,3 +44,11 @@ def test_json_endpoints_refuse_other_content_types(content_type):
         assert client.app.state.controls.revision==0
         headers={'content-type':'Application/JSON; charset=utf-8'}
         assert client.post('/api/v2/commands',content=body,headers=headers).status_code==202
+
+
+def test_relative_commissioning_paths_start_at_the_callers_folder(monkeypatch,tmp_path):
+    """Like --input. The registry would otherwise join them to the program's own folder."""
+    monkeypatch.chdir(tmp_path);seen={}
+    launch(monkeypatch,tmp_path,'--calibration-correspondences','data.npz','--commissioning-static-recording','takes/one',seen=seen)
+    assert seen['correspondence_files']['measured-input']['path']==tmp_path.resolve()/'data.npz'
+    assert seen['sources']['static-input']['input_path']==tmp_path.resolve()/'takes/one'

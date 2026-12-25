@@ -1,42 +1,131 @@
 import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
-import type { Bootstrap, Metadata, Vec3, Zone } from "../lib/types";
-import { zoneYaw, validZone } from "../lib/geometry";
+import type { Bootstrap, Vec3, Zone } from "../lib/types";
+import { validZone } from "../lib/geometry";
 import { canControl } from "../lib/status";
+import { loadZonesInForce, sameState, type ZonesInForce } from "../lib/zones";
 import { Icon } from "./Icon";
-export function ZoneEditor({
-  scene,
+const RETRY_MS = 1000;
+const WAITING =
+  "Waiting for the current zones. The service gives them once every earlier command is applied; until then nothing can be changed here.";
+const TOO_OLD =
+  "This service is an older version that does not report which zones are in force, so they cannot be changed here. Update the service.";
+const UNREACHABLE =
+  "The zones in force could not be loaded. Trying again; until then nothing can be changed here.";
+const CHANGED =
+  "Not applied: the system changed after this list was loaded (another operator, the source or a restart), or the service refused it. " +
+  "Reload current shows the zones in force; the changes made here are then lost.";
+const UNCHECKED = "Not applied: the zones in force could not be checked. Nothing was sent; try again.";
+const UNKNOWN =
+  "Not known whether this change is in force: the service's answer did not arrive. Reload current shows the zones in force; the changes made here are then lost.";
+
+/** The editor on the zones the service has in force: loaded when it opens, checked again before anything is sent. */
+export function LiveZoneEditor({
   bootstrap,
   onApply,
   onClose,
 }: {
-  scene: Metadata | null;
   bootstrap: Bootstrap;
-  onApply: (zones: Zone[], revision: number) => Promise<boolean>;
+  onApply: (zones: Zone[], base: ZonesInForce) => Promise<boolean | null>;
   onClose: () => void;
 }) {
-  const [zones, setZones] = useState<Zone[]>([]),
+  const [inForce, setInForce] = useState<ZonesInForce | null>(null),
+    [waiting, setWaiting] = useState(WAITING);
+  const open = useRef(true);
+  const unknown = useRef(false); // an answer was lost: until a reload nothing may be called applied or not applied
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (inForce) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const answer = await loadZonesInForce().catch(() => "failed" as const);
+      if (disposed) return;
+      if (answer && answer !== "failed") {
+        setInForce(answer);
+        return;
+      }
+      setWaiting(answer === "failed" ? UNREACHABLE : answer === undefined ? TOO_OLD : WAITING);
+      timer = setTimeout(() => void load(), RETRY_MS);
+    };
+    void load();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [inForce]);
+  const apply = async (zones: Zone[], base: ZonesInForce) => {
+    // The service refuses an older revision itself; a restarted one counts from zero again, so compare the run too.
+    if (unknown.current) return UNKNOWN;
+    let now: ZonesInForce | null | undefined;
+    try {
+      now = await loadZonesInForce();
+    } catch {
+      return UNCHECKED;
+    }
+    if (!open.current) return UNCHECKED;
+    if (!now || !sameState(now, base)) return CHANGED;
+    const accepted = await onApply(zones, base);
+    unknown.current = accepted === null;
+    return accepted ? null : unknown.current ? UNKNOWN : CHANGED;
+  };
+  return (
+    <ZoneEditor
+      inForce={inForce}
+      waiting={waiting}
+      bootstrap={bootstrap}
+      onReload={() => {
+        unknown.current = false;
+        setInForce(null);
+      }}
+      onApply={apply}
+      onClose={onClose}
+    />
+  );
+}
+
+export function ZoneEditor({
+  inForce,
+  waiting = WAITING,
+  bootstrap,
+  onReload,
+  onApply,
+  onClose,
+}: {
+  /** The zones in force, or null while they are not known. */
+  inForce: ZonesInForce | null;
+  waiting?: string;
+  bootstrap: Bootstrap;
+  /** Drops `inForce` and loads it again. */
+  onReload: () => void;
+  /** Sends the list built on `base`; null when accepted, otherwise the reason to show. */
+  onApply: (zones: Zone[], base: ZonesInForce) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  // Apply replaces every configured zone, so nothing may be edited or sent
+  // before the current ones are known (null). The draft keeps the state it was built on.
+  const [draft, setDraft] = useState(inForce),
     [index, setIndex] = useState(0),
-    [revision, setRevision] = useState(bootstrap.control_revision),
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
   const dialog = useRef<HTMLElement>(null);
-  const reset = () => {
-    setZones(
-      (scene?.geofences ?? []).map((z) => ({
-        ...z,
-        yaw: zoneYaw(z),
-        center: [...z.center],
-        half_extents: [...z.half_extents],
-      })),
-    );
-    setRevision(bootstrap.control_revision);
+  const zones = draft?.zones ?? [];
+  const setZones = (next: Zone[]) => draft && setDraft({ ...draft, zones: next });
+  const reload = () => {
+    setDraft(null);
     setIndex(0);
     setError("");
+    onReload();
   };
+  // The answer arrives after the editor opens or reloads; a draft is never replaced under the operator's hands.
   useEffect(() => {
-    reset();
-  }, []);
+    if (!draft && inForce) setDraft(inForce);
+  }, [draft, inForce]);
   useFocusTrap(dialog, onClose);
   const zone = zones[index];
   const edit = (patch: Partial<Zone>) =>
@@ -52,6 +141,7 @@ export function ZoneEditor({
     edit({ [field]: vector });
   };
   const apply = async () => {
+    if (!draft) return;
     if (!zones.every(validZone)) {
       setError(
         "Every zone needs a name, finite coordinates and positive half extents.",
@@ -59,8 +149,11 @@ export function ZoneEditor({
       return;
     }
     setPending(true);
+    setError("");
     try {
-      if (await onApply(zones, revision)) onClose();
+      const problem = await onApply(zones, draft);
+      if (problem) setError(problem);
+      else onClose();
     } finally {
       setPending(false);
     }
@@ -103,23 +196,25 @@ export function ZoneEditor({
                 {z.name || "Unnamed zone"}
               </button>
             ))}
-            <button
-              onClick={() => {
-                setZones([
-                  ...zones,
-                  {
-                    name: `Zone ${zones.length + 1}`,
-                    center: [0, 0, 0.9],
-                    half_extents: [0.6, 0.6, 0.9],
-                    yaw: 0,
-                    severity_level: 2,
-                  },
-                ]);
-                setIndex(zones.length);
-              }}
-            >
-              + Add zone
-            </button>
+            {draft && (
+              <button
+                onClick={() => {
+                  setZones([
+                    ...zones,
+                    {
+                      name: `Zone ${zones.length + 1}`,
+                      center: [0, 0, 0.9],
+                      half_extents: [0.6, 0.6, 0.9],
+                      yaw: 0,
+                      severity_level: 2,
+                    },
+                  ]);
+                  setIndex(zones.length);
+                }}
+              >
+                + Add zone
+              </button>
+            )}
           </div>
           {zone ? (
             <div className="zone-fields">
@@ -192,8 +287,12 @@ export function ZoneEditor({
                 Remove zone
               </button>
             </div>
-          ) : (
+          ) : draft ? (
             <div className="caption">Add a zone to begin.</div>
+          ) : (
+            <div className="caption" role="status">
+              {waiting}
+            </div>
           )}
         </div>
         {error && (
@@ -203,14 +302,14 @@ export function ZoneEditor({
         )}
         <div className="modal-footer">
           <span className="caption">
-            Base revision {revision} · changes apply together
+            {draft && `Base revision ${draft.revision} · `}changes apply together
           </span>
-          <button className="button ghost" onClick={reset}>
+          <button className="button ghost" disabled={pending} onClick={reload}>
             Reload current
           </button>
           <button
             className="button primary"
-            disabled={pending || !canControl(bootstrap, "set_geofences")}
+            disabled={!draft || pending || !canControl(bootstrap, "set_geofences")}
             onClick={() => void apply()}
           >
             {pending ? "Submitting…" : "Apply zones"}

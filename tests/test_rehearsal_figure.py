@@ -29,3 +29,8 @@ def test_rerunning_fig6_keeps_the_sections_after_it(tmp_path):
     assert rf.main([str(run),'--output',str(out)])==0
     index=(out/'INDEX.md').read_text()
     assert index.count(f'## {rf.NAME}')==1 and 'old fig6' not in index and '## fig7_latency_progression.png' in index and 'keep me' in index
+
+
+def test_the_caption_says_whether_the_latency_target_was_met():
+    text=lambda p95:rf.caption(Path('run'),{'processing_ms':{'p50':20.,'p95':p95}})
+    assert '35 ms target (met)' in text(30.) and '35 ms target (not met)' in text(36.)

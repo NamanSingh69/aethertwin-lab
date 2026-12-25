@@ -910,12 +910,15 @@ export class SpatialRenderer {
     const pose = frame.scene.sensor_pose_world;
     if (pose) this.decorative.origin.value.set(pose[0][3], pose[1][3], pose[2][3]);
     if (!this.introduced && count) {
-      // One-time intro: dolly in from further out on the first populated frame.
+      // One-time intro: dolly in from further out on the first populated frame,
+      // unless the camera is already on its way to a chosen view.
       this.introduced = true;
-      const end = this.camera.position.clone(),
-        target = this.controls.target.clone();
-      this.camera.position.sub(target).multiplyScalar(1.8).add(target);
-      this.flyTo(end, target, 1600);
+      if (!this.flight) {
+        const end = this.camera.position.clone(),
+          target = this.controls.target.clone();
+        this.camera.position.sub(target).multiplyScalar(1.8).add(target);
+        this.flyTo(end, target, 1600);
+      }
     }
     this.updateMs = performance.now() - began;
     this.invalidate();

@@ -98,7 +98,7 @@ export const STEPS: Step[] = [
     facts: [
       { text: "one place only", source: LAB, evidence: "LiDAR sees from the start mark only" },
       { text: "not been checked against independent measurements", source: FACTS, evidence: "accuracy against independent ground truth" },
-      { text: "leans about 4 degrees", source: "docs/LAB_DAY.md", evidence: "5 November map leans about 4 degrees" },
+      { text: "leans about 4 degrees", source: "docs/LAB_HELP.md", evidence: "5 November map leans about 4 degrees" },
       { text: "the live run used the laser only", source: FACTS, evidence: "Camera-LiDAR calibration (the live run was LiDAR-only)" },
       { text: "took longer than 140 ms", source: LAB, evidence: "p50 140 ms" },
       { text: "The target is 35 ms", source: LAB, evidence: "The 35 ms target is not met" },

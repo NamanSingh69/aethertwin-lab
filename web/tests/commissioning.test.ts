@@ -5,6 +5,7 @@ import {
   CommissioningPanel,
   CommissioningResults,
 } from "../src/components/CommissioningPanel";
+import { Icon } from "../src/components/Icon";
 import {
   commissioningBlock,
   commissioningChecks,
@@ -198,4 +199,12 @@ it("exposes six keyboard-accessible stages and disabled submission before resour
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*type="submit"/);
   expect(html).toContain("never activates calibration, maps or poses");
   expect(html).toContain("pausing alone does not release sensors");
+});
+
+it("draws an icon of its own for every icon name the studio uses", () => {
+  const drawing = (name: string) => renderToStaticMarkup(createElement(Icon, { name }));
+  const sources = import.meta.glob("../src/**/*.tsx", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  const used = new Set(Object.values(sources).flatMap((text) => [...text.matchAll(/<Icon\s+name="([^"]+)"/g)].map((m) => m[1])));
+  expect(used).toContain("lock");
+  expect([...used].filter((name) => name !== "cube" && drawing(name) === drawing("cube"))).toEqual([]);
 });

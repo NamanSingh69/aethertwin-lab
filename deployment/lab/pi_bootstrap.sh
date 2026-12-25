@@ -41,14 +41,19 @@ packages(){
 sdks(){
   log sdks
   if [ ! -d "$VENDOR/unilidar_sdk2/.git" ]; then git clone https://github.com/unitreerobotics/unilidar_sdk2.git "$VENDOR/unilidar_sdk2"; fi
-  git -C "$VENDOR/unilidar_sdk2" fetch -q origin && git -C "$VENDOR/unilidar_sdk2" checkout -q "$UNITREE_REV"
+  # One command per line: set -e ignores a failure before `&&`. Without internet a rerun works if the pinned revision is already here.
+  git -C "$VENDOR/unilidar_sdk2" cat-file -e "$UNITREE_REV^{commit}" 2>/dev/null || git -C "$VENDOR/unilidar_sdk2" fetch -q origin
+  git -C "$VENDOR/unilidar_sdk2" checkout -q "$UNITREE_REV"
   echo "unilidar_sdk2 at $(git -C "$VENDOR/unilidar_sdk2" rev-parse HEAD)"
   ls "$VENDOR/unilidar_sdk2/unitree_lidar_sdk/lib/" || true
-  cmake -S "$VENDOR/unilidar_sdk2/unitree_lidar_sdk" -B "$VENDOR/unilidar_sdk2/unitree_lidar_sdk/build" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >/dev/null
-  cmake --build "$VENDOR/unilidar_sdk2/unitree_lidar_sdk/build" --parallel 3 >/dev/null && echo "Unitree examples built"
   if [ ! -d "$VENDOR/pyorbbecsdk/.git" ]; then git clone --branch "$ORBBEC_TAG" --depth 1 https://github.com/orbbec/pyorbbecsdk.git "$VENDOR/pyorbbecsdk"; fi
   need_sudo
-  (cd "$VENDOR/pyorbbecsdk" && sudo -n bash scripts/env_setup/install_udev_rules.sh) && echo "Orbbec udev rules installed (replug the camera)"
+  (cd "$VENDOR/pyorbbecsdk" && sudo -n bash scripts/env_setup/install_udev_rules.sh)
+  echo "Orbbec udev rules installed (replug the camera)"
+  # Last: env, native and capture need only the SDK's headers and library, not its examples.
+  cmake -S "$VENDOR/unilidar_sdk2/unitree_lidar_sdk" -B "$VENDOR/unilidar_sdk2/unitree_lidar_sdk/build" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >/dev/null
+  cmake --build "$VENDOR/unilidar_sdk2/unitree_lidar_sdk/build" --parallel 3 >/dev/null
+  echo "Unitree examples built"
 }
 
 python_env(){

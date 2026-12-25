@@ -50,4 +50,4 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--platform',choices=[*TARGETS,'all'],default='all')
     args=parser.parse_args()
-    for target in ('windows','ubuntu') if args.platform=='all' else [args.platform]:lock(target)
+    for target in TARGETS if args.platform=='all' else [args.platform]:lock(target)  # CPU locks first: the CUDA ones take their pins

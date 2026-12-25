@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { requestJSON } from "./lib/api";
-import { initialLayers, type Layers, type LayerName, type Vec3, type Zone } from "./lib/types";
+import { initialLayers, type Layers, type LayerName, type Vec3 } from "./lib/types";
 import { parseViewParams } from "./lib/viewParams";
 import {
   canControl,
@@ -16,7 +16,7 @@ import { useControlCommands } from "./hooks/useControlCommands";
 import { useSpatialRenderer } from "./hooks/useSpatialRenderer";
 import { Icon } from "./components/Icon";
 import { Inspector } from "./components/Inspector";
-import { ZoneEditor } from "./components/ZoneEditor";
+import { LiveZoneEditor } from "./components/ZoneEditor";
 import { CommissioningPanel } from "./components/CommissioningPanel";
 import { TopBar } from "./components/studio/TopBar";
 import { LayerDock, layerInfo } from "./components/studio/LayerDock";
@@ -163,13 +163,15 @@ export default function App() {
       setError: session.setError,
     },
   );
-  // Apply a requested camera view once, when the renderer reports its first frame.
+  // Apply a requested camera view once, when the renderer reports itself. The
+  // sensor view also needs a scene that says where the sensor is.
   const viewApplied = useRef(false);
   useEffect(() => {
     if (viewApplied.current || !view.metrics || !requestedView.view) return;
+    if (requestedView.view === "sensor" && !scene?.sensor_pose_world) return;
     viewApplied.current = true;
     view.renderer.current?.preset(requestedView.view);
-  }, [view.metrics, view.renderer]);
+  }, [view.metrics, view.renderer, scene]);
   const { busy, command } = useControlCommands({
     bootstrap,
     setBootstrap: session.setBootstrap,
@@ -302,6 +304,7 @@ export default function App() {
     setPickMode(null);
   };
   const choosePreset = (value: string) => {
+    viewApplied.current = true; // a later first scene must not undo this choice
     setPreset(value);
     view.renderer.current?.preset(value);
   };
@@ -650,11 +653,10 @@ export default function App() {
       {notice && <Toast notice={notice} onDismiss={() => setNotice(null)} />}
       {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} />}
       {zonesOpen && bootstrap && (
-        <ZoneEditor
-          scene={scene}
+        <LiveZoneEditor
           bootstrap={bootstrap}
           onClose={() => setZonesOpen(false)}
-          onApply={(zones: Zone[], revision: number) =>
+          onApply={(zones, base) =>
             command(
               "set_geofences",
               {
@@ -666,7 +668,7 @@ export default function App() {
                   severity_level: z.severity_level,
                 })),
               },
-              revision,
+              base,
             )
           }
         />

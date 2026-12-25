@@ -242,6 +242,14 @@ def calibration_path(root,config):
     except Exception:return DEFAULT_CALIBRATION
 
 
+def config_problem(root,config):
+    """Why a profile named on the command line cannot be used, or None: the defaults above are not for that one."""
+    try:
+        from core.configuration import load_config
+        live=load_config(Path(root)/config)['live'];live['calibration'];live['lidar_ip'];return None
+    except Exception as exc:return f'--config {config} cannot be used: {type(exc).__name__}: {exc}'
+
+
 def lidar_ip(root,config):
     try:
         from core.configuration import load_config
@@ -650,7 +658,7 @@ def build_parser():
     p=argparse.ArgumentParser(description=__doc__.split('\n')[0],formatter_class=argparse.RawDescriptionHelpFormatter,
                               epilog='\n'.join(__doc__.split('\n')[2:]))
     p.add_argument('--pi',help='user@host (default: the one `find` saved in .local/rig.json)')
-    p.add_argument('--config',default=CONFIG,help='Profile, relative to the repository (same path on the Pi)')
+    p.add_argument('--config',help=f'Profile, relative to the repository (same path on the Pi); default {CONFIG}')
     p.add_argument('--key',type=Path,default=KEY,help='SSH private key (used key-only, never with a password)')
     sub=p.add_subparsers(dest='command',required=True)
     f=sub.add_parser('find',help='Locate the Pi on the hotspot and remember it');f.add_argument('--user',default=USER);f.add_argument('--subnet',default=SUBNET)
@@ -678,7 +686,9 @@ def build_parser():
 
 def main(argv=None,**rig_options):
     args=build_parser().parse_args(argv)
-    rig=Rig(args.pi,key=args.key,config=args.config,evidence=getattr(args,'dest',None),rec_root=getattr(args,'rec_root',None),**rig_options)
+    rig=Rig(args.pi,key=args.key,config=args.config or CONFIG,evidence=getattr(args,'dest',None),rec_root=getattr(args,'rec_root',None),**rig_options)
+    problem=config_problem(rig.root,args.config) if args.config is not None else None
+    if problem:rig.out(problem);return 2
     if args.command=='find':return rig.find(args.user,args.subnet)
     if args.command=='use':return rig.use(args.host)
     if args.command=='status':return rig.status()

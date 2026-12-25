@@ -139,9 +139,12 @@ def run(output):
         ),
         flush=True,
     )
+    return report
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    run(parser.parse_args().output)
+    report = run(parser.parse_args().output)
+    passed = all(report["checks"].values()) and report["active_reference_unchanged"]
+    raise SystemExit(0 if passed else 1)

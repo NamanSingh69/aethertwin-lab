@@ -455,3 +455,24 @@ def test_synchronizer_retains_continuous_imu_across_dropped_lidar_sweeps():
     second=sync.synchronize();assert second is not None and second.imu_samples[0].timestamp<=.1
     d=ContinuousTimeIMUDeskewer(initial_velocity=[1,0,0]);d.deskew_frame(first);d.deskew_frame(second)
     np.testing.assert_allclose(d.pose_world[:3,3],[.4,0,0],atol=1e-9)
+
+
+def test_a_scan_the_static_map_rejects_leaves_the_pose_graph_untouched():
+    """The live run goes on after such a frame, and the next accepted scan takes the index the rejected one would have had."""
+    rng=np.random.default_rng(5);cloud=rng.uniform(-1,1,(400,3));cloud[:130,0]=0;cloud[130:260,1]=0;cloud[260:,2]=0
+    def pose(x):T=np.eye(4);T[0,3]=x;return T
+    def run(rejected):
+        graph=ICPPoseGraph(voxel_size=.1,reference_points=cloud)
+        for i in range(22):graph.add_scan(cloud-[.002*i,0,0],pose(.002*i))
+        if rejected:
+            before=(len(graph.edges),len(graph.anchors),dict(graph.last_diagnostics))
+            graph.set_reference(cloud+50.)  # the scan fits the previous one, but the commissioned map does not hold it
+            with pytest.raises(ValueError,match='Static-map'):graph.add_scan(cloud-[.09,0,0],pose(.09))
+            assert (len(graph.edges),len(graph.anchors))==before[:2] and graph.last_diagnostics.keys()==before[2].keys()
+            graph.set_reference(cloud)
+        graph.add_scan(cloud-[.046,0,0],pose(.046));return graph
+    clean,after=run(False),run(True)
+    assert any(b-a>1 for a,b,_,_ in clean.edges)  # loop edges are part of the check
+    assert [e[:2] for e in after.edges]==[e[:2] for e in clean.edges]
+    for one,two in zip(clean.edges,after.edges):np.testing.assert_array_equal(one[2],two[2])
+    np.testing.assert_array_equal(clean.optimize(),after.optimize())

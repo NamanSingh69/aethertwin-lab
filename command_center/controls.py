@@ -60,7 +60,7 @@ def validate_payload(action,payload):
 
 class ControlPlane:
     def __init__(self,map_revision='unversioned',capacity=64,actions=None):
-        self.map_revision=str(map_revision);self.revision=0;self.applied_revision=0
+        self.map_revision=str(map_revision);self.session_id=None;self.revision=0;self.applied_revision=0
         self.actions=set(ACTIONS if actions is None else actions)
         self.pending=queue.Queue(maxsize=capacity);self.history=deque(maxlen=128);self._lock=threading.Lock()
         self._requests={};self._request_order=deque()
@@ -80,6 +80,8 @@ class ControlPlane:
                 saved,ack=self._requests[request_id]
                 return dict(ack) if saved==canonical else rejected('request_id already used for a different command')
             if data.get('map_revision')!=self.map_revision:return rejected('Map revision changed; refresh before editing')
+            # A restarted service counts revisions from zero again; a sender that names the run it means is held to it.
+            if self.session_id is not None and data.get('session_id') not in (None,self.session_id):return rejected('The service was restarted or its source changed; refresh before editing')
             if type(data.get('expected_revision')) is not int or data['expected_revision']!=self.revision:return rejected('Control revision conflict')
             if self.pending.full():return rejected('Command queue is full')
             self.revision+=1;command=Command(request_id,self.map_revision,action,payload,self.revision)

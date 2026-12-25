@@ -180,20 +180,26 @@ def cover(rows,variant,mode,cases=sw.CASES):
 def summary(rows):
     """What the README quotes: per variant and mode, the pooled scores with their per-run spread and the planner cover."""
     variants=dict.fromkeys(r['variant'] for r in rows);modes=dict.fromkeys(r['mode'] for r in rows)
-    part=lambda v,m,cases:{'scores':pooled(rows,v,m,cases),'planner':dict(zip(('zone','now','half_s','one_s','boxes_per_sweep','area_m2_per_sweep'),cover(rows,v,m,cases)))}
+    def part(v,m,cases):  # None where nothing was recorded
+        mine=[r for r in rows if r['variant']==v and r['mode']==m and r['case'] in cases]
+        if not mine:return None
+        planner=dict(zip(('zone','now','half_s','one_s','boxes_per_sweep','area_m2_per_sweep'),cover(mine,v,m,cases))) if all('planner' in r for r in mine) else None
+        return {'scores':pooled(mine,v,m,cases),'planner':planner}
     return tt._round({'tool':'tracker_ablation','synthetic':True,'label':'SYNTHETIC: not a measurement of real people, rooms or sensors','seeds':sorted({r['seed'] for r in rows}),
         'switches':VARIANTS,'variants':{v:{m:{'eight_cases':part(v,m,sw.CASES),'one_smooth':part(v,m,sw.EXTRA_CASES)} for m in modes} for v in variants}})
 
 
 def table(rows,cases=sw.CASES):
+    rows=[r for r in rows if r['case'] in cases]
+    if not rows:return f"no recorded run of {', '.join(cases)}"
     lines=['SYNTHETIC (generated walkers; not real people)',f"{'variant':34s} {'mode':20s} recall   MOTA   IDF1  IDsw  frag false/min err m"]
     for mode in dict.fromkeys(r['mode'] for r in rows):
-        for name in dict.fromkeys(r['variant'] for r in rows):
+        for name in dict.fromkeys(r['variant'] for r in rows if r['mode']==mode):
             m=pooled(rows,name,mode,cases)
             lines.append(f"{name:34s} {mode:20s} {m['recall']:6.3f} {m['mota']:6.3f} {m['idf1']:6.3f} {m['id_switches']:5d} {m['fragments']:5d} {m['false_tracks_per_min']:9.1f} {m['position_error_median_m']:5.2f}")
     for mode in dict.fromkeys(r['mode'] for r in rows if 'planner' in r):
         lines.append(f"{'planner cover of walkers, '+mode:55s} zone     now  +0.5 s   +1 s  boxes/sweep  m2/sweep")
-        for name in dict.fromkeys(r['variant'] for r in rows):
+        for name in dict.fromkeys(r['variant'] for r in rows if r['mode']==mode and 'planner' in r):
             zone,*share,boxes,area=cover(rows,name,mode,cases);lines.append(f"{name:50s} {zone:9.3f} {share[0]:7.3f} {share[1]:7.3f} {share[2]:6.3f} {boxes:12.2f} {area:9.2f}")
     return '\n'.join(lines)
 

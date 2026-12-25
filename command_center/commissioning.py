@@ -1109,6 +1109,15 @@ class CommissioningManager:
             if process.is_alive():
                 process.kill()
                 process.join(timeout=3)
+            # A worker that ended normally has handed over everything; a killed one may
+            # have left half a message, and reading that would block.
+            while reason is None and process.exitcode == 0:
+                try:
+                    event = events.get(timeout=0.1)
+                except queue.Empty:
+                    break
+                with self._condition:
+                    job["_logs"].append(event)
             if reason is None and _tree_bytes(self.output_root) > self.max_output_bytes:
                 reason = "Aggregate commissioning output quota exceeded; outputs retained without promotion"
             output = Path(job["_spec"]["output"])

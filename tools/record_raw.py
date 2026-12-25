@@ -78,6 +78,12 @@ def finish(output,report):
     return error is None and bool(report['recorder']['complete'])
 
 
+def queue_limits(options):
+    """How far writing may fall behind: 256 MB, about 14 s with the camera. Memory is used only while it is behind; the count of
+    frames is no limit of its own (16 frames lost a take to a hiccup of 1.3 s). close() waits for what is still to be written."""
+    return {'max_frames':max(4096,int(options.get('queued_frames',8))),'max_bytes':max(256*1024**2,int(options.get('queued_bytes',64*1024**2))),'close_seconds':180.}
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__.split('\n')[0])
     p.add_argument('--config',type=Path,default=ROOT/'config/system_config.yaml')
@@ -112,8 +118,8 @@ def main(argv=None):
               'calibration':'none (bring-up: factory intrinsics in frame diagnostics only)' if args.bringup else live.get('calibration'),
               'node_identity':{k:identity.get(k) for k in ('host','node_session','node_version','boot_id','platform','devices','codecs','calibration')}}
     recorder=AsyncRecorder(FrameRecorder(args.output,chunk_size=options.get('chunk_frames',4),max_buffer_bytes=options.get('chunk_bytes',64*1024**2),
-        max_disk_bytes=options.get('max_disk_bytes',16*1024**3),metadata=metadata,compression_level=level),
-        max_frames=max(16,int(options.get('queued_frames',8))),max_bytes=max(256*1024**2,int(options.get('queued_bytes',64*1024**2))),required=True)
+        max_disk_bytes=options.get('max_disk_bytes',16*1024**3),metadata=metadata,compression_level=level,workers=3),
+        required=True,**queue_limits(options))
     coach=Coach(args.motion,args.duration);done=threading.Event();voice=speech.Speaker() if speech.wanted(args.motion,args.quiet) else None
     def speak():
         while not done.wait(.5):
@@ -144,6 +150,8 @@ def main(argv=None):
         elif error is None and time.monotonic()-last_frame>1.5:error=f'nothing was recorded in the final {time.monotonic()-last_frame:.1f} s: its last part is missing'
         try:source.close()
         except BaseException as exc:error=error or f'close: {exc}'
+        behind=recorder.status()['queued_frames']
+        if behind>12:print(f'Writing the last {behind} frames: do not close this window',flush=True)
         try:recorder.close()
         except BaseException as exc:error=error or f'recorder: {exc}'
     elapsed=time.monotonic()-started

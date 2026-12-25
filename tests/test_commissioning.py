@@ -335,3 +335,33 @@ def test_api_operator_viewer_origin_and_job_artifact_access(tmp_path):
             ).status_code
             == 409
         )
+
+
+def chatty_worker(spec, events):
+    fast_worker(spec, events)
+    for index in range(20):
+        events.put({"message": f"step {index}", "at_unix": 0.0})
+
+
+def test_messages_sent_just_before_the_worker_exits_reach_the_job_record(
+    tmp_path, monkeypatch
+):
+    import command_center.commissioning as commissioning
+
+    def slow_disk(root):
+        time.sleep(0.1)
+        return _tree_bytes(root)
+
+    monkeypatch.setattr(commissioning, "_tree_bytes", slow_disk)
+    instance = manager(tmp_path)
+    instance._worker_target = chatty_worker
+    instance.start()
+    try:
+        job = instance.submit({"kind": "discovery"}, "operator")
+        job = wait_job(instance, job["id"], seconds=30)
+        assert job["status"] == "completed"
+        assert [item["message"] for item in job["logs"]] == [
+            f"step {index}" for index in range(20)
+        ]
+    finally:
+        instance.close()

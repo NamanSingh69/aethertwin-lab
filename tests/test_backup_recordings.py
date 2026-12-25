@@ -86,3 +86,10 @@ def test_the_newest_recording_goes_first(day,tmp_path):
 
 def test_two_folders_of_one_name_do_not_mix(day,tmp_path):
     rec,_=day;other=tmp_path/'other'/'walks';other.mkdir(parents=True);assert b.main([str(rec),str(other),'--to',str(tmp_path/'x')])==2
+
+
+def test_a_file_that_changed_since_is_kept_beside_the_old_copy(tmp_path,capsys):
+    notes=tmp_path/'reports';notes.mkdir();(notes/'guide.json').write_text('one');drive=tmp_path/'drive';run=lambda:b.main([str(notes),'--to',str(drive)],reserve=0)
+    assert run()==0;(notes/'guide.json').write_text('two');assert run()==0 and run()==0;(notes/'guide.json').write_text('three');assert run()==0
+    kept=sorted(p.read_text() for p in (drive/'reports').iterdir());assert kept==['one','three','two'] and (drive/'reports/guide.json').read_text()=='one' and 'DIFFERENT' not in (out:=capsys.readouterr().out) and 'guide.v3.json' in out and 'newest' in out
+    (drive/'reports/guide.json').write_text('rot');(notes/'guide.json').write_text('one');assert run()==1  # a damaged copy is still named

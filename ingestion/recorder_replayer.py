@@ -1,6 +1,7 @@
 """Versioned, bounded NPZ chunks. JSON metadata; never pickle sensor recordings."""
 from dataclasses import asdict
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import json,os
 import hashlib
 import numpy as np
@@ -56,7 +57,9 @@ def frame_nbytes(frame):
 
 
 class FrameRecorder:
-    def __init__(self,path,chunk_size=16,metadata=None,*,max_buffer_bytes=64*1024**2,max_disk_bytes=64*1024**3,compression_level=None):
+    def __init__(self,path,chunk_size=16,metadata=None,*,max_buffer_bytes=64*1024**2,max_disk_bytes=64*1024**3,compression_level=None,workers=1):
+        """workers: chunks compressed at the same time (zlib runs outside the interpreter lock). Files, their order and their bytes stay
+        the same. One frame of the rig takes about 65 ms on a busy laptop and a new one comes every 84 ms: one core has no reserve."""
         self.path=Path(path);self.path.mkdir(parents=True,exist_ok=True)
         if (self.path/'manifest.json').exists():raise FileExistsError(f"Recording already exists: {self.path}")
         if next(self.path.glob('chunk_*.npz'),None) is not None or next(self.path.glob('chunk_*.npz.tmp'),None) is not None or (self.path/'manifest.json.tmp').exists():
@@ -66,7 +69,9 @@ class FrameRecorder:
         self.metadata={} if metadata is None else dict(metadata)
         self.max_buffer_bytes=int(max_buffer_bytes);self.max_disk_bytes=int(max_disk_bytes)
         if min(self.max_buffer_bytes,self.max_disk_bytes)<1:raise ValueError('Recording budgets must be positive')
-        self.buffer_bytes=0;self.peak_buffer_bytes=0;self.disk_bytes=0
+        self.buffer_bytes=0;self.peak_buffer_bytes=0;self.disk_bytes=0;self.workers=int(workers);self._packing=[]
+        if self.workers<1:raise ValueError('Recording workers must be positive')
+        self._pool=ThreadPoolExecutor(self.workers,thread_name_prefix='pack-chunk') if self.workers>1 else None
         self.lock_path=self.path/'.recording.lock'
         try:
             descriptor=os.open(self.lock_path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
@@ -98,25 +103,45 @@ class FrameRecorder:
                     'calibration_id':c.calibration_id,'measured':c.measured}
             metadata.append(fields)
         arrays['metadata_json']=np.array(json.dumps(metadata))
-        name=f'chunk_{len(self.chunks):06d}.npz';temporary=self.path/(name+'.tmp')
+        name=f'chunk_{len(self.chunks)+len(self._packing):06d}.npz';frames=len(self.buffer)
+        if self._pool is None:self._keep(name,frames,*self._pack(name,arrays));self.buffer.clear();self.buffer_bytes=0;return
+        self._packing.append((name,frames,self._pool.submit(self._pack,name,arrays)));self.buffer.clear();self.buffer_bytes=0
+        while len(self._packing)>self.workers:self._keep_oldest()
+    def _pack(self,name,arrays):
+        temporary=self.path/(name+'.tmp')
         with temporary.open('wb') as stream:save_npz(stream,arrays,self.compression_level)
-        size=temporary.stat().st_size
+        digest=hashlib.sha256()
+        with temporary.open('rb') as stream:
+            for block in iter(lambda:stream.read(1024**2),b''):digest.update(block)
+        return temporary.stat().st_size,digest.hexdigest()
+    def _keep(self,name,frames,size,digest):
+        temporary=self.path/(name+'.tmp')
         if self.disk_bytes+size>self.max_disk_bytes:
             temporary.unlink();raise RuntimeError('Recording disk budget exhausted')
         temporary.replace(self.path/name);self.disk_bytes+=size
-        digest=hashlib.sha256()
-        with (self.path/name).open('rb') as stream:
-            for block in iter(lambda:stream.read(1024**2),b''):digest.update(block)
-        self.count+=len(self.buffer);self.chunks.append({'file':name,'frames':len(self.buffer),'sha256':digest.hexdigest(),'bytes':size})
-        self.buffer.clear();self.buffer_bytes=0;self._manifest()
+        self.count+=frames;self.chunks.append({'file':name,'frames':frames,'sha256':digest,'bytes':size});self._manifest()
+    def _keep_oldest(self):
+        """In order: a chunk counts only when every chunk before it is whole. After a failure the later ones are dropped."""
+        name,frames,work=self._packing.pop(0)
+        try:self._keep(name,frames,*work.result())
+        except BaseException:
+            for later,_,other in self._packing:
+                other.exception();(self.path/(later+'.tmp')).unlink(missing_ok=True)
+            self._packing.clear();raise
     def _manifest(self):
         content={'schema_version':1,'format':'lidar-lab-npz','frame_count':self.count,'chunks':self.chunks,'units':'SI','time_domain':'common_monotonic_seconds','metadata':self.metadata,
                  'storage_budgets':{'max_buffer_bytes':self.max_buffer_bytes,'peak_buffer_bytes':self.peak_buffer_bytes,'max_disk_bytes':self.max_disk_bytes,'compressed_chunk_bytes':self.disk_bytes}}
         temporary=self.path/'manifest.json.tmp';temporary.write_text(json.dumps(content,indent=2),encoding='utf-8');temporary.replace(self.path/'manifest.json')
     def close(self):
         if not self.closed:
-            try:self.flush();self._manifest()
-            finally:self.closed=True;self.lock_path.unlink(missing_ok=True)
+            try:
+                self.flush()
+                while self._packing:self._keep_oldest()
+                self._manifest()
+            finally:
+                self.closed=True
+                if self._pool is not None:self._pool.shutdown()
+                self.lock_path.unlink(missing_ok=True)
     def __enter__(self):return self
     def __exit__(self,*args):self.close()
 

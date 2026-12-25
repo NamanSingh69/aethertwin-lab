@@ -63,9 +63,9 @@ def main(argv=None):
         'fixed_position':not cfg['simulation'].get('mobile',False)}}
     sources.update({key:{'mode':'replay','label':key,'input_path':path,'static_scene':False} for key,path in runtime.recordings.items()})
     if args.commissioning_static_recording is not None:
-        sources['static-input']={'mode':'replay','label':'Declared static recording','input_path':args.commissioning_static_recording,'static_scene':True}
+        sources['static-input']={'mode':'replay','label':'Declared static recording','input_path':args.commissioning_static_recording.resolve(),'static_scene':True}
     correspondence_files={} if args.calibration_correspondences is None else {
-        'measured-input':{'path':args.calibration_correspondences,'measured':True,'independent_validation':False}}
+        'measured-input':{'path':args.calibration_correspondences.resolve(),'measured':True,'independent_validation':False}}
     try:
         commissioning=CommissioningManager(cfg,root=root,output_root=args.output/'commissioning',sources=sources,
             twins={'active':runtime.twin_path},correspondence_files=correspondence_files)

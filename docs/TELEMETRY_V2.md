@@ -45,6 +45,14 @@ keyframe, never an incomplete chain of deltas. Asset changes also force keyframe
 `control_revision`, `capabilities`, and `latest` (v1 scene or null).
 `GET /api/v2/state` returns the latest v1 scene, or `{"ready":false}`.
 
+Bootstrap also gives `zones_in_force`: `{revision,zones:[{name,center,half_extents,
+yaw,severity_level}]}`, the protected zones the pipeline uses now and the control
+revision they belong to. It is `null` while a command is queued or running (and at a
+gateway without a current upstream), and absent from an older service. `set_geofences`
+replaces the whole list, so build a new list only on `zones_in_force`, never on a
+scene (none is published while paused), and send it with that `revision` as
+`expected_revision`: it is then refused if anything changed since.
+
 `POST /api/v2/commands` accepts `{request_id,map_revision,expected_revision,
 action,payload}`. Actions: `pause`, `resume`, `step`, `set_start_goal`,
 `set_geofences`, `seek`, `select_source`. Start/goal payload is `{start:[x,y,z],

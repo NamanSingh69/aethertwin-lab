@@ -2,13 +2,15 @@ import { useCallback, useRef, useState } from "react";
 import { sendCommand } from "../lib/api";
 import { canControl } from "../lib/status";
 import type { Bootstrap } from "../lib/types";
+import type { ZonesInForce } from "../lib/zones";
 import type { Notice } from "./useStudioSession";
 
 const ACK_REFRESH_MS = 700;
 
 /**
  * Sends revisioned control requests. An accepted request is only queued; the
- * applied/failed outcome arrives later through the control history.
+ * applied/failed outcome arrives later through the control history. Resolves to
+ * null when no answer came: the service may have taken the request all the same.
  */
 export function useControlCommands({
   bootstrap,
@@ -27,7 +29,7 @@ export function useControlCommands({
   const current = useRef(bootstrap);
   current.current = bootstrap;
   const command = useCallback(
-    async (action: string, payload: unknown = {}, revision?: number) => {
+    async (action: string, payload: unknown = {}, builtOn?: ZonesInForce) => {
       const session = current.current;
       // The static showcase has no command service (its playback is local).
       if (import.meta.env.VITE_SHOWCASE === "1" || !session || !canControl(session, action)) {
@@ -43,7 +45,8 @@ export function useControlCommands({
           session,
           action,
           payload,
-          revision ?? session.control_revision,
+          builtOn?.revision ?? session.control_revision,
+          builtOn,
         );
         setBootstrap((b) => (b ? { ...b, control_revision: ack.revision } : b));
         const accepted = ack.status === "accepted";
@@ -60,7 +63,7 @@ export function useControlCommands({
         return accepted;
       } catch (cause) {
         setNotice({ text: String(cause), bad: true });
-        return false;
+        return null;
       } finally {
         setBusy(false);
       }

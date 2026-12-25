@@ -1,5 +1,5 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
-import type { Bootstrap, Metadata, Track } from "../../src/lib/types";
+import type { Bootstrap, Metadata, Track, Zone } from "../../src/lib/types";
 import { LAB_MAP_REVISION } from "../../src/tour/gate";
 import { packet, type Part } from "../../tests/fixtures";
 
@@ -19,6 +19,12 @@ export interface MockOptions {
   mapTiles?: number;
   /** Report a replay on the lab twin, the only place the guided tour is offered. The scene stays made up. */
   labReplay?: boolean;
+  /** Send no scene (bootstrap, snapshot or stream) until the test calls `releaseFrames`. */
+  holdFrames?: boolean;
+  /** Send scenes without voxels, as a map still filling, until the test calls `releaseVoxels`. */
+  holdVoxels?: boolean;
+  /** Answer like a service from before `zones_in_force`. */
+  olderService?: boolean;
 }
 export interface CommandRecord {
   action: string;
@@ -192,12 +198,54 @@ export class MockService {
   private paused = false;
   private history: Array<Record<string, unknown>> = [];
   private signedIn: boolean;
+  private held: boolean;
+  private empty: boolean;
+  /** The zones in force, and the ones the last published scene shows: no scene is published while paused. */
+  zones: Zone[] = mockScene(0).geofences;
+  private sceneZones = this.zones;
+  private settled = true;
   private timers: ReturnType<typeof setInterval>[] = [];
   constructor(
     private page: Page,
     private options: MockOptions = {},
   ) {
     this.signedIn = !options.requireLogin;
+    this.held = Boolean(options.holdFrames);
+    this.empty = Boolean(options.holdVoxels);
+  }
+
+  /** The first scene arrives now. */
+  releaseFrames() {
+    this.held = false;
+  }
+
+  /** From the next frame on, scenes have voxels. */
+  releaseVoxels() {
+    this.empty = false;
+  }
+
+  /** Another operator replaces the zones. */
+  changeZones(zones: Zone[]) {
+    this.zones = zones;
+    this.revision += 1;
+  }
+
+  /** While false, an accepted command is still waiting to be applied. */
+  settle(settled: boolean) {
+    this.settled = settled;
+  }
+
+  /** The service starts again: other zones, but the count of commands is back at the same number. */
+  restart(zones: Zone[]) {
+    this.zones = zones;
+    this.session += 1;
+  }
+  private session = 1;
+
+  private scene(frame: number): Metadata {
+    if (!this.paused) this.sceneZones = this.zones;
+    const scene = this.options.labReplay ? labScene(frame) : mockScene(frame);
+    return { ...scene, geofences: this.sceneZones };
   }
 
   bootstrap(includeLatest = true): Bootstrap {
@@ -217,7 +265,11 @@ export class MockService {
       capabilities: Object.fromEntries(
         Object.entries(capabilities).map(([k, v]) => [k, role === "operator" && v]),
       ),
-      latest: includeLatest ? mockScene(this.frame) : null,
+      latest: includeLatest && !this.held ? { ...mockScene(this.frame), geofences: this.sceneZones } : null,
+      session_id: `run-${this.session}`,
+      ...(this.options.olderService
+        ? {}
+        : { zones_in_force: this.held || !this.settled ? null : { revision: this.revision, zones: this.zones } }),
       paused: this.paused,
       error: null,
       available_sources: [
@@ -251,7 +303,7 @@ export class MockService {
         return route.fulfill(
           json(this.bootstrap(url.searchParams.get("include_latest") !== "false")),
         );
-      if (path === "/api/v2/state") return route.fulfill(json(mockScene(this.frame)));
+      if (path === "/api/v2/state") return route.fulfill(json(this.held ? { ready: false } : { ...mockScene(this.frame), geofences: this.sceneZones }));
       if (path === "/api/v2/assets/manifest.json" && this.options.mapTiles)
         return route.fulfill(
           json({
@@ -277,7 +329,15 @@ export class MockService {
           payload: body.payload,
           expected_revision: body.expected_revision,
         });
+        if (body.expected_revision !== this.revision)
+          return route.fulfill(
+            json(
+              { request_id: body.request_id, status: "rejected", revision: this.revision, reason: "Control revision conflict" },
+              409,
+            ),
+          );
         this.revision += 1;
+        if (body.action === "set_geofences") this.zones = body.payload.geofences;
         if (body.action === "pause") this.paused = true;
         if (body.action === "resume") this.paused = false;
         this.history = [
@@ -312,14 +372,15 @@ export class MockService {
       this.sockets.push(ws);
       let sequence = 0;
       const send = () => {
+        if (this.held) return;
         if (!this.paused) this.frame += 1;
         sequence += 1;
-        const buffer = packet(voxelParts(this.frame), {
+        const buffer = packet(this.empty ? [] : voxelParts(this.frame), {
           kind: "keyframe",
           sequence,
           base_sequence: null,
           stream_id: "e2e-stream",
-          scene: this.options.labReplay ? labScene(this.frame) : mockScene(this.frame),
+          scene: this.scene(this.frame),
         });
         ws.send(Buffer.from(buffer));
       };

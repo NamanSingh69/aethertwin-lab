@@ -3,6 +3,7 @@
     python tools/lab_guide.py                     # start, or carry on where it was stopped
     python tools/lab_guide.py --show 6            # print step 6 with every known value filled in, run nothing
     python tools/lab_guide.py --step 6            # go (back) to a step
+    python tools/lab_guide.py --day short         # leave out the calibration and the live run from here on (or: full)
     python tools/lab_guide.py --set LIDAR_H=0.093 # correct a value
 
 It holds no command of its own: every line comes from the runbook at the moment it is needed, with only the <PLACEHOLDERS>
@@ -19,6 +20,7 @@ NUMBER=r'-?\d+(\.\d+)?'
 FORMS={'PI_IP':r'\d{1,3}(\.\d{1,3}){3}','CAM_GUESS':rf'{NUMBER}(,{NUMBER}){{2}}','WALK_LINE':rf'{NUMBER}(,{NUMBER}){{3}}','CROSS_LINE':rf'{NUMBER}(,{NUMBER}){{3}}','DRIVE':r'[A-Za-z]:'}
 BOUNDS={'LIDAR_H':(.05,3),'CART_L':(.05,3),'CART_W':(.05,3),'CART_H':(.05,3),'OFF_X':(-2,2),'OFF_Y':(-2,2),'SQUARE':(.005,.5),'FACE_W':(.1,3),'FACE_H':(.1,3)}  # metres: catches a number typed in cm or mm
 CALIBRATED,LIDAR='calibrated','lidar-only'
+FULL,SHORT='full','short'
 LATE_MIN=10                 # the cut list is shown from this delay on
 ONLY_IF=re.compile(r'^\W*(if\b|monitor fallback|fallback|gap check|when accepted|after a knock)',re.I)  # such a paragraph leads commands that a good day does not need
 AFTER=(('After the session (not timed)','A'),('Only with spare time','S'))
@@ -119,15 +121,23 @@ EDIT=re.compile(r'[\w \-.,:/\\=]+')  # what an operator may type into a command:
 class Quit(Exception):pass
 
 
+def short_day(text):
+    """The step ids of the short day, from the runbook's own sentence."""
+    found=re.search(r'\*\*The short day\*\* is steps ([\d, ]+) and (\d+)',text)
+    if not found:raise RunbookError('no sentence "**The short day** is steps ..."')
+    return [*re.findall(r'\d+',found[1]),found[2]]
+
+
 class Guide:
     def __init__(self,runbook=RUNBOOK,state=STATE,ask=input,say=print,run=run,now=time.time,exists=None):
-        text=Path(runbook).read_text(encoding='utf-8');self.steps,self.names=read_runbook(text);self.state_path=Path(state);self.ask=ask;self.say=say;self.run=run;self.now=now
+        text=Path(runbook).read_text(encoding='utf-8');self.steps,self.names=read_runbook(text);self.short=short_day(text);self.state_path=Path(state);self.ask=ask;self.say=say;self.run=run;self.now=now
         self.exists=exists or (lambda path:path.exists() and any(path.iterdir()));self.cuts=section_list(text)
-        self.state={'version':1,'step':self.steps[0]['id'],'command':0,'started':None,'path':None,'values':{},'renames':{},'log':[]}
+        self.state={'version':1,'step':self.steps[0]['id'],'command':0,'started':None,'day':None,'path':None,'values':{},'renames':{},'log':[]}
         if self.state_path.is_file():
             old=json.loads(self.state_path.read_text(encoding='utf-8'))
             if old.get('version')!=1 or old.get('step') not in {s['id'] for s in self.steps}:raise RunbookError(f'{self.state_path} does not fit this runbook; rename it to start again')
             self.state.update(old)
+            if self.state['started'] is not None and self.state['day'] is None:self.state['day']=FULL  # begun before there were two
 
     def save(self):
         self.state_path.parent.mkdir(parents=True,exist_ok=True);temporary=self.state_path.with_suffix('.tmp')
@@ -142,10 +152,49 @@ class Guide:
             if text in allowed:return text
             self.say('  Please type one of: '+', '.join(repr(a) if a else 'Enter' for a in allowed)+', or q to stop here')
 
+    def planned(self,step):
+        """(from, to) in minutes; on the short day without the steps it leaves out."""
+        if step['clock'] is None or self.state['day']!=SHORT:return step['clock']
+        begin=sum(s['minutes'] for s in self.steps if s['id'] in self.short and int(s['id'])<int(step['id']));return begin,begin+step['minutes']
+
+    def in_plan(self,step):return step['clock'] is None or self.state['day']!=SHORT or step['id'] in self.short
+
+    def gone(self):
+        """Finished steps. A map and a parked start made before the last scan are of another scan."""
+        last={e['step']:i for i,e in enumerate(self.state['log']) if e.get('gate')=='go'};return {s for s,i in last.items() if s not in ('7','8') or i>last.get('6',-1)}
+
+    def one_copy(self):
+        """Something was recorded after the backup command last ran (1: something is missing or has one copy; it says so itself)."""
+        log=self.state['log'];last=max((i for i,e in enumerate(log) if 'backup_recordings' in e.get('command','') and e.get('exit') in (0,1)),default=-1)
+        return any('seconds' in e and re.search(r'rig\.py record | -m command_center ',e.get('command','')) for e in log[last+1:])
+
+    def back_up_first(self,step,command):
+        if not self.one_copy() or self.answer('\nThere are recordings newer than the last backup. [Enter] back up now (step 12), [s] later:',('','s'))=='s':return False
+        self.state.update(back=[step,command],step='12',command=0);self.save();return True
+
+    def to_full(self):
+        """From the short day to the full one: back to what the live run needs, without doing again what is done."""
+        ids=[s['id'] for s in self.steps];at=ids.index(self.state['step']);self.state.update(day=FULL);self.state.pop('back',None);done=self.gone()
+        missing=[i for i in ids[:at] if i.isdigit() and i not in self.short and i not in done]
+        if '6' not in done:self.state['path']=None  # still free to calibrate; a scan that is made has settled it
+        if '5' in missing and '6' not in done:back='5'
+        else:
+            back=next((i for i in missing if i!='5'),None)
+            if '5' in missing:self.say('No calibration: the scan is already made, so the day goes on LiDAR-only. To calibrate all the same: --step 5, then steps 6 and 7 again.')
+        if back:self.say(f'Left out so far: step {", ".join(missing)}. Going back to step {back}.');self.state.update(step=back,command=0)
+        # The backup is never done for good: what comes now needs its second copy too.
+        self.state['done']=sorted(done-{'12',self.state['step']},key=ids.index)
+        if '12' in done:self.say('The Pi was shut down at the backup: switch the Pi on again and run `tools/rig.py node restart` first.')
+        self.note(day=FULL)
+
+    def choose_day(self):
+        self.say(f"\nFull day, or the short one (steps {', '.join(self.short)}: record, check and back up; S still tapes the spans in the room, the map is built at home, no calibration, no live run)?\n--day short or --day full changes it later.")
+        self.state['day']={'':FULL,'s':SHORT}[self.answer('[Enter] full day, [s] short day:',('','s'))];self.note(day=self.state['day'])
+
     def clock(self,step):
-        if step['clock'] is None or self.state['started'] is None:return ''
-        minutes=(self.now()-self.state['started'])/60;late=minutes-step['clock'][0]
-        return f"clock {minutes:.0f} min, planned {step['clock'][0]}-{step['clock'][1]}"+(f', {late:.0f} min LATE' if late>=1 else '')
+        if step['clock'] is None or self.state['started'] is None or not self.in_plan(step):return ''
+        begin,end=self.planned(step);minutes=(self.now()-self.state['started'])/60;late=minutes-begin
+        return f"clock {minutes:.0f} min, planned {begin}-{end}"+(f', {late:.0f} min LATE' if late>=1 else '')
 
     def lines(self,step):
         """(block, line) of the commands of this step on the chosen path, comments kept with the line after them."""
@@ -220,6 +269,7 @@ class Guide:
         if reply=='g':self.note(command=line,skipped=True);return False
         if reply=='s':self.note(command=line,skipped=True);return True
         began=self.now();code=self.run(block['lang'],line);self.note(command=line,exit=code,seconds=round(self.now()-began,1))
+        if code and self.undo is not None and not any(self.exists(path) for path in places(line).values()):self.forget();self.say('  Nothing was made: the earlier take still counts.')
         takes=[re.search(r'tools/rig\.py record (\w+)',text) for text in (raw,line)]
         if all(takes):
             meant,new=fill(takes[0][1],{},self.state['renames']),takes[1][1]
@@ -239,15 +289,21 @@ class Guide:
                     root=next((old for old,now in self.state['renames'].items() if now==name),name);self.undo=dict(self.state['renames']) if self.undo is None else self.undo;self.state['renames'][root]=new;self.save();line=re.sub(rf'(?<![\w]){re.escape(name)}(?![\w])',lambda m:new,line)
         return line
 
+    def cut_list(self):
+        """On the short day without the cuts in steps it does not have."""
+        items=re.split(r'\n(?=\d+\. )',self.cuts);return self.cuts if self.state['day']!=SHORT else '\n'.join(i for i in items if (n:=re.search(r'\bsteps? (\d+)',i)) and n[1] in self.short)
+
     def do(self,step):
         number=int(step['id']) if step['id'].isdigit() else 99
         if self.state['started'] is None:self.state['started']=self.now()
-        if self.state['path'] is None and number>=6:self.choose_path()
+        if self.state['path'] is None and number>=6:
+            if self.state['day']==SHORT and not (ROOT/'config/calibration_extrinsics_640x400.json').is_file():self.state['path']=LIDAR;self.note(path=LIDAR)
+            else:self.choose_path()
         self.say(f"\n{'='*78}\n{('Step '+step['id']) if number<99 else 'Section'}: {step['title']}   {self.clock(step)}\n{'='*78}")
         for name in ('Purpose','Who'):
             if section(step['body'],name):self.say(f"{name}: {section(step['body'],name)}")
-        late=0 if step['clock'] is None else (self.now()-self.state['started'])/60-step['clock'][0]
-        if late>=LATE_MIN and self.cuts:self.say(f'\n{late:.0f} minutes late. Cut in this order:\n{self.cuts}')
+        late=0 if step['clock'] is None or not self.in_plan(step) else (self.now()-self.state['started'])/60-self.planned(step)[0]
+        if late>=LATE_MIN and self.cuts:self.say(f'\n{late:.0f} minutes late. Cut in this order:\n{self.cut_list()}')
         self.say(f'What to do by hand is in docs/LAB_DAY.md, {"step "+step["id"] if number<99 else step["title"]}.');self.note(begin=step['title'],clock=self.clock(step));shown=None
         commands=self.lines(step)
         while self.state['command']<len(commands):
@@ -266,16 +322,37 @@ class Guide:
             reply=self.answer('[y] go on, [r] do this step again, [f] show the fallback:',('y','r','f'))
             if reply=='f':self.say(f"\nFALLBACK: {section(step['body'],'Fallback')}");self.note(fallback_shown=True);continue
             self.note(gate='go' if reply=='y' else 'again')
+            if reply=='y' and step['id']=='5':
+                if self.state['day']==SHORT and '6' in self.gone():self.say('The scan is already made without it, so the day stays as it is. To use this calibration: --path calibrated --step 6 (a new scan).')
+                else:self.state['path']=None;self.save()  # step 6 asks: a calibration may be there now
             if reply=='r':self.state['command']=0;self.save();return self.do(step)
             return
 
     def go(self):
         try:
+            if self.state['day'] is None:self.choose_day()
             for k in range([s['id'] for s in self.steps].index(self.state['step']),len(self.steps)):
                 step=self.steps[k]
+                if not self.in_plan(step):
+                    back=self.state.get('back')
+                    if not back or self.state['step']!=step['id']:self.say(f"\nStep {step['id']}, {step['title']}: not on the short day."+(' S tapes the spans all the same, now.' if 'spans' in step['title'] else ''));continue
+                    self.do(step)
+                    if step['id']=='10':self.state.update(step='11',command=0);self.save();return self.go()  # one run, two steps
+                    self.state.pop('back');self.state.update(step=back[0],command=0 if back[0]=='12' else back[1]);self.save();return self.go()  # asked for by --step: do it, then on from where the day was
+                if step['id'] in self.state.get('done',()):
+                    again=self.answer(f"\nStep {step['id']}, {step['title']}, is done. [Enter] go on, [y] do it again:",('','y'));self.state['done'].remove(step['id']);self.save()
+                    if not again:continue
+                if step['id']=='A' and self.state['command']==0 and self.back_up_first('A',0):return self.go()
+                if step['id']=='A' and self.state['day']==SHORT and '7' not in self.gone() and self.state['step']!='A':
+                    self.state.update(step='A',command=0);self.save()
+                if step['id']=='A' and self.state['day']==SHORT and '7' not in self.gone() and self.state['command']==0:
+                    if self.answer('\nThe room part is over: q stops here, and the same command carries on at home.\nThe scores need a map. Build the map now (step 7)? [Enter] yes, [s] leave it out:',('','s'))=='':
+                        self.state.update(back=['A',0],step='7',command=0);self.save();return self.go()
                 if self.state['step']!=step['id']:self.state.update(step=step['id'],command=0);self.save()
                 if step['clock'] is None and self.answer(f"\nNext: {step['title']}. [Enter] do it now, [s] skip:",('','s'))=='s':continue
                 self.do(step)
+                if step['id']=='12' and (back:=self.state.pop('back',None)):self.state.update(step=back[0],command=back[1]);self.save();return self.go()
+            if self.back_up_first(self.state['step'],self.state['command']):return self.go()
         except (Quit,EOFError,KeyboardInterrupt):self.save();self.say(f"\nStopped at step {self.state['step']}. The same command carries on from here.");return 0
         self.say('\nEnd of the runbook.');return 0
 
@@ -290,10 +367,14 @@ def section_list(text):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--show',metavar='STEP',help='print the commands of this step (1-12, A after the session, S spare time) and stop');p.add_argument('--step',metavar='STEP',help='go to this step')
+    p.add_argument('--day',choices=[FULL,SHORT],help='the short day leaves out the calibration and the live run')
     p.add_argument('--set',metavar='NAME=VALUE',action='append',default=[],help='set or correct a value');p.add_argument('--path',choices=[CALIBRATED,LIDAR],help='set the path');p.add_argument('--state',type=Path,default=STATE);a=p.parse_args(argv)
     try:guide=Guide(state=a.state)
     except (RunbookError,json.JSONDecodeError) as error:print(f'Cannot use the runbook or the saved progress: {error}. Follow docs/LAB_DAY.md by hand.');return 2
     ids={s['id']:s for s in guide.steps}
+    if a.day:
+        if a.day==FULL and guide.state['day']==SHORT:guide.to_full()
+        elif a.day!=guide.state['day']:guide.state.pop('back',None);guide.state['day']=a.day;guide.save()
     for text in a.set:
         name,_,value=text.partition('=');name=name.strip('<> ').upper()
         if name not in guide.names:p.error(f'--set: no placeholder {name}; known: {", ".join(guide.names)}')
@@ -303,7 +384,12 @@ def main(argv=None):
         if step.upper() not in ids:p.error(f'no step {step}; steps: {", ".join(ids)}')
     if a.path:guide.state['path']=a.path
     if a.show:guide.show(ids[a.show.upper()]);return 0
-    if a.step:guide.state.update(step=a.step.upper(),command=0)
+    if a.step:
+        # A step the short day leaves out is a detour with a way back; any other is simply where the day goes on.
+        name=a.step.upper();detour=guide.state.get('back') if not guide.in_plan(ids[guide.state['step']]) else None;back=detour or [guide.state['step'],guide.state['command']]
+        if guide.in_plan(ids[name]):guide.state.pop('back',None)
+        else:guide.state['back']=back
+        order=list(ids);guide.state['done']=[i for i in guide.state.get('done',()) if order.index(i)<order.index(name)];guide.state.update(step=name,command=0)
     if a.set or a.path or a.step:guide.save()
     if (a.set or a.path) and not a.step:print('Saved.');return 0
     return guide.go()

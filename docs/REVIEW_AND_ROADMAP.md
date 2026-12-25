@@ -234,7 +234,7 @@ generation but is a much larger part; no A2000 figure is claimed.
    occupancy map and scene state (apart from timing fields) byte-identical in
    all 12 runs. A native evidence store is still possible but would need the C
    runtime's `pow` to stay bit-identical. Remaining: native evidence updates.
-   Re-run `tools/modal_bench.py --suite latency` and the laptop before/after. [software]
+   Re-run `tools/modal_bench.py --suite latency --max-usd 2` and the laptop before/after. [software]
 3. Physical commissioning per `docs/RASPBERRY_PI_WINDOWS.md`. The
    Pi-to-Windows raw-sensor transport is implemented and soaked over loopback
    with synthetic devices (`reports/raw_transport/`); it has not run on the Pi,

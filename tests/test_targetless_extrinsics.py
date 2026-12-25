@@ -101,3 +101,28 @@ def test_cli_on_a_recording_with_millimetre_depth(tmp_path):
     assert 'millimetres' in info['depth_units'] and info['camera_frame'].startswith('colour optical frame')
     assert doc['measured'] is False and tx.difference(doc['T_lidar_camera'],TRUE)['translation_norm_m']<.015 and code==0
     assert tx.main([str(tmp_path/'rec'),'--initial-guess','0.1,0,0','--output',str(out)])==2  # exists, no --force
+
+
+def test_depth_frames_are_spread_over_the_chosen_window(tmp_path):
+    diagnostics={'camera_calibration_validation':{'color':{'K':K.tolist()},'depth':{'K':K.tolist()}},'camera_profiles':{'alignment':'hardware'}}
+    with FrameRecorder(tmp_path/'rec',chunk_size=8,compression_level=1) as recorder:
+        for i in range(40):  # every depth image carries its own frame number
+            recorder.write(MultiModalSensorFrame(i,i*.125,np.ones((4,7),np.float32),(IMUSample(i*.125,np.zeros(3),np.zeros(3)),),depth=np.full((4,6),1+i/100,np.float32),
+                                                 rgb=np.zeros((4,6,3),np.uint8),diagnostics=diagnostics,camera_timestamp=i*.125))
+    def used(**window):
+        lidar,depth,*_=tx.load_recording(tmp_path/'rec',depth_frames=4,**window);return len(lidar),[round(float(d[0,0]-1)*100) for d in depth]
+    assert used()==(40,[0,10,20,30])
+    assert used(duration_s=1.)==(9,[0,2,4,6])
+    assert used(start_s=3.)==(16,[24,28,32,36])
+    assert used(start_s=2.,duration_s=.25)==(3,[16,17,18])  # fewer than asked for: all of them
+
+
+@pytest.mark.parametrize('runs',[0,1])
+def test_without_a_consistency_check_the_verdict_is_not_plausible(runs):
+    block={'runs':2,'translation_max_mm':1.,'rotation_max_deg':.1}
+    report={'fit':{'fitness':.9,'inlier_rmse_m':.01},'observability':{'degenerate':False},'spread':{'temporal_subsets':block},'basins':{'ambiguous':False},
+            'camera_origin_in_lidar_m':[.1,0,0],'from_guess':{'translation_norm_m':.01,'rotation_deg':1.}}
+    assert tx.verdict(report,tx.LIMITS)['status']=='PLAUSIBLE'
+    report['spread']['temporal_subsets']={**block,'runs':runs} if runs else None;v=tx.verdict(report,tx.LIMITS)
+    assert v['status']=='UNCHECKED' and any('time block' in r for r in v['reasons']) and v['time_block_consistent']=={'rotation':None,'translation':None}
+    report['basins']['ambiguous']=True;assert tx.verdict(report,tx.LIMITS)['status']=='AMBIGUOUS'  # a known fault is named first

@@ -28,8 +28,8 @@ The lab-day commands are in the runbook [`LAB_DAY.md`](LAB_DAY.md) (step 4 on th
 
 ## Reading the result
 
-The verdict is one of PLAUSIBLE, DEGENERATE, POOR_FIT, INCONSISTENT, AMBIGUOUS or IMPLAUSIBLE, followed by the
-reasons. The checks behind it:
+The verdict is one of PLAUSIBLE, DEGENERATE, POOR_FIT, INCONSISTENT, AMBIGUOUS, IMPLAUSIBLE or UNCHECKED (fewer
+than two time blocks gave a result, so the spread is unknown), followed by the reasons. The checks behind it:
 
 - **fitness**: the share of co-visible camera points that lie within 5 cm of a LiDAR plane.
 - **point-to-plane RMSE**.

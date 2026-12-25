@@ -5,7 +5,7 @@
 Name the folders in order of importance: they are copied in that order, each file whole, to the first place with room.
 A place is any folder: USB sticks, a phone's SD card, a shared folder of a friend's laptop, an SSD. Recordings are many small
 files, so one recording may be spread over several sticks; copying the folders back together restores it. Every copy is read back and
-compared (SHA-256). Nothing is ever deleted or overwritten. Key files are left out. Run it again any time: it goes on where it stopped.
+compared (SHA-256). Nothing is ever deleted or overwritten; a file that changed since its copy is kept beside it (guide.v2.json). Key files are left out. Run it again any time: it goes on where it stopped.
 Exit 0: everything has a second copy. 1: something has not, or a folder was not there (named). 2: nothing done, wrong folders.
 """
 from __future__ import annotations
@@ -66,7 +66,7 @@ def main(argv=None,free=lambda p:shutil.disk_usage(p).free,reserve=RESERVE):
             if not isinstance(index[x],dict):index[x]={}
             if any(x.stat().st_dev==f.stat().st_dev for f in folders):print(f'NOTE: {x} is on the same disk as the originals: if that disk dies, both are gone')
         except OSError as exc:print(f'{x} cannot be used: {exc}');places.remove(x)
-    single=[];differ=[];left=[];done=copied=0
+    single=[];differ=[];left=[];newer=[];done=copied=0
     def same(x,name,digest):
         try:return sha256(x/name)==digest
         except OSError as exc:print(f'  {x}: {name} cannot be read back: {exc}',flush=True);return False
@@ -79,16 +79,26 @@ def main(argv=None,free=lambda p:shutil.disk_usage(p).free,reserve=RESERVE):
             except OSError as exc:print(f'  {name}: {exc}',flush=True);differ.append(name);continue
             if secret(source):left.append(name);continue
             there=[x for x in places if present(x,name)]
+            there_before=bool(there)
             if there:
                 try:digest=sha256(source)
                 except OSError as exc:print(f'  {name}: {exc}',flush=True);differ.append(name);continue
                 good=[x for x in there if same(x,name,digest)]
                 if good:done+=1;index[good[0]].setdefault(name,{'sha256':digest,'bytes':size});continue
-                differ.append(name);continue
+                # The old copy is as it was written, so the file itself changed: a new version goes beside it. A damaged copy is named.
+                k=2
+                while there and all((index[x].get(name) or {}).get('sha256') not in (None,digest) and same(x,name,index[x][name]['sha256']) for x in there):
+                    name=(Path(folder.name)/source.relative_to(folder).with_name(f'{source.stem}.v{k}{source.suffix}')).as_posix();k+=1;there=[x for x in places if present(x,name)]
+                    good=[x for x in there if same(x,name,digest)]
+                    if good:break
+                if good:done+=1;newer.append(name);continue
+                if there:differ.append(name);continue
             for x in places:
                 try:
                     if free(x)-size<reserve:continue
-                    index[x][name]={'sha256':copy(source,x/name),'bytes':size};done+=1;copied+=size;break
+                    index[x][name]={'sha256':copy(source,x/name),'bytes':size};done+=1;copied+=size
+                    if there_before:newer.append(name)
+                    break
                 except OSError as exc:print(f'  {x}: {name}: {exc}',flush=True)
             else:single.append((name,size));continue
             if done%100==0:print(f'  {done} files, {copied/1024**3:.1f} GB copied',flush=True)
@@ -96,6 +106,7 @@ def main(argv=None,free=lambda p:shutil.disk_usage(p).free,reserve=RESERVE):
             try:(x/INDEX).write_text(json.dumps(index[x],indent=1),encoding='utf-8')
             except OSError as exc:print(f'  {x}: no index written: {exc}',flush=True)
         print(f'{folder.name}: '+('second copy complete' if not any(n.startswith(folder.name+'/') for n in [s[0] for s in single]+differ) else 'NOT complete'),flush=True)
+    if newer:print(f'{len(newer)} files changed since their first copy, both are kept; the highest .v number is the newest: '+', '.join(newer[:10])+(' ...' if len(newer)>10 else ''))
     if left:print(f'Left out (keys): {", ".join(left)}')
     if differ:print('DIFFERENT or unreadable on the other side, left as they are; look at both: '+', '.join(differ[:10])+(f' and {len(differ)-10} more' if len(differ)>10 else ''))
     if single:

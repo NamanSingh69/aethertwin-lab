@@ -195,3 +195,31 @@ def test_a_failed_device_open_exits_for_a_systemd_retry(monkeypatch,tmp_path,cap
     events=[json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{')]
     # Exit code 3 (device fault) makes systemd restart the node (Restart=on-failure); seen working on the rig.
     assert code==3 and [e['event'] for e in events]==['device_open_failed','listening','device_fault'] and 'timed out' in events[0]['error']
+
+
+FAKE_TOOLS='''
+git(){ echo "git $*" >>"$CALLS"; case "$*" in *cat-file*) return "$REVISION";; *fetch*) return "$FETCH";; *rev-parse*) echo pinned;; esac; }
+cmake(){ echo "cmake $*" >>"$CALLS"; case "$*" in *--build*) return "$BUILD";; esac; }
+sudo(){ echo "sudo $*" >>"$CALLS"; case "$*" in *install_udev_rules*) return "$UDEV";; esac; }
+'''
+
+
+@pytest.mark.skipif(git_bash() is None,reason='bash is not available')
+@pytest.mark.parametrize('failing,stops,built',[
+    ((),False,True),
+    (('FETCH','REVISION'),True,False),  # offline on a fresh clone: never build an unpinned SDK
+    (('FETCH',),False,True),            # offline, but the pinned revision is already on the Pi: as before
+    (('BUILD',),True,True),
+    (('UDEV',),True,False)])
+def test_bootstrap_sdks_stops_when_a_step_fails(tmp_path,failing,stops,built):
+    vendor=tmp_path/'aethertwin/vendor'
+    for name in ('unilidar_sdk2','pyorbbecsdk'):(vendor/name/'.git').mkdir(parents=True)
+    tools=tmp_path/'tools.sh';tools.write_text(FAKE_TOOLS,newline='\n');calls=tmp_path/'calls.txt'
+    env={**os.environ,'HOME':bash_path(tmp_path),'BASH_ENV':bash_path(tools),'CALLS':bash_path(calls),
+         **{name:'1' if name in failing else '0' for name in ('REVISION','FETCH','BUILD','UDEV')}}
+    result=subprocess.run([git_bash(),bash_path(BOOTSTRAP),'sdks'],capture_output=True,text=True,env=env)
+    done=calls.read_text();assert (result.returncode!=0)==stops,result.stdout+result.stderr+done
+    assert ('cmake' in done)==built
+    # The native module needs only the SDK's headers and library: examples that fail to build must not cost the camera rules.
+    if built:assert 0<done.index('install_udev_rules')<done.index('cmake')
+    if built:assert 'checkout -q 0e3c51f512e6b8ff60b8c32f160b412cb48445c2' in done

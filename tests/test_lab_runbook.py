@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT=Path(__file__).resolve().parents[1];RUNBOOK=ROOT/'docs/LAB_DAY.md'
+PAGES=(RUNBOOK,ROOT/'docs/LAB_HELP.md',ROOT/'docs/SCORING.md')  # the runbook and what was moved out of it
 # Stand-ins for the <PLACEHOLDERS> the runbook defines in its own table; any other name fails.
 PLACEHOLDERS={'PI_IP':'192.168.137.37','LIDAR_H':'0.2','CART_L':'0.23','CART_W':'0.15','CART_H':'0.3','OFF_X':'-0.075','OFF_Y':'0.0',
               'CAM_GUESS':'0.21,0.0,0.025','SQUARE':'0.04','FACE_W':'0.54','FACE_H':'0.32','WALK_LINE':'-1.0,2.0,4.0,2.0',
@@ -19,7 +20,7 @@ PYTHONS=('.venv\\Scripts\\python.exe','.venv-gpu\\Scripts\\python.exe')
 MADE_ON_THE_DAY={'config/calibration_extrinsics_640x400.json','reports/lab_jan27/spans.csv','reports/lab_jan27/points.txt'}
 REPO_FOLDERS=('config/','tools/','docs/','deployment/','hardware_mount/','tests/')
 # Programs that are not part of the repository: Windows' own.
-EXTERNAL=('robocopy','New-Item','Get-Content','(Get-Content')
+EXTERNAL=('Copy-Item','New-Item','Get-Content','(Get-Content')
 STEP_FIELDS=('Purpose','Who','Minutes','Good','Go / no-go','Fallback')
 
 
@@ -94,7 +95,7 @@ def timetable(text):
 
 
 def test_every_runbook_command_is_one_the_repository_accepts():
-    found=commands(RUNBOOK.read_text(encoding='utf-8'))
+    found=[c for page in PAGES for c in commands(page.read_text(encoding='utf-8'))]
     assert len(found)>=30,'the runbook lost its commands'
     wrong=[problem for lang,line in found for problem in problems(lang,line)]
     assert not wrong,'\n'.join(wrong)
@@ -124,7 +125,7 @@ def test_every_step_is_complete_and_matches_the_timetable():
     assert re.search(rf'\*\*Total: {clock} minutes',text.replace('\r\n','\n'))
 
 
-@pytest.mark.parametrize('name',['docs/LAB_DAY.md','docs/history/lab_2026-11.md'])
+@pytest.mark.parametrize('name',['docs/LAB_DAY.md','docs/LAB_HELP.md','docs/SCORING.md','docs/START_HERE.md','docs/PRE_LAB_PLAN.md','docs/history/lab_2026-11.md'])
 def test_links_resolve(name):
     path=ROOT/name;text=path.read_text(encoding='utf-8')
     missing=[target for target in re.findall(r'\]\((?!https?:|#)([^)#\s]+)',text) if not (path.parent/target).exists()]

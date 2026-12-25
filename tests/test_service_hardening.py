@@ -143,3 +143,20 @@ def test_a_network_or_drive_path_is_never_looked_up(tmp_path,monkeypatch):
         for root in ('http://testserver','http://testserver/api/v2/assets'):
             assert client.get(root+path).status_code in (401,404),path
     assert not [p for p in looked if 'server' in p or p[:2].upper()=='C:' and 'x.glb' in p and str(tmp_path) not in p],looked
+
+
+def test_gateway_drops_a_failed_revisions_error_when_the_upstream_returns_to_the_synced_one(tmp_path,monkeypatch):
+    import asyncio
+    import command_center.gateway as gateway
+    runtime=gateway.GatewayRuntime('https://edge.local',token='u'*40,asset_root=tmp_path)
+    bootstrap={'protocol_version':2,'capabilities':{},'map_revision':'map-A','control_revision':0,'map_manifest_url':'/api/v2/assets/manifest.json'}
+    commands={'revision':0,'applied_revision':0,'pending':0,'history':[]}
+    async def fake_json(method,path,**kwargs):
+        if path.endswith('/manifest.json'):
+            return (200,{'map_revision':'map-A','coordinate_frame':'world_z_up','tiles':[]})
+        return 200,bootstrap if path.startswith('/api/v2/bootstrap') else commands if path=='/api/v2/commands' else {}
+    monkeypatch.setattr(runtime,'_json',fake_json)
+    asyncio.run(runtime._refresh());assert runtime._asset_revision=='map-A' and runtime._asset_error is None
+    bootstrap['map_revision']='map-B';asyncio.run(runtime._refresh());assert 'unavailable' in runtime._asset_error
+    bootstrap['map_revision']='map-A';asyncio.run(runtime._refresh())
+    assert runtime._asset_revision=='map-A' and runtime._asset_error is None

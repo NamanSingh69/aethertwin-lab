@@ -201,6 +201,7 @@ def analyse(recording,args):
     recording=Path(recording);checks=[];started=time.perf_counter()
     def add(name,status,value,hint=''):checks.append({'check':name,'status':status,'value':rnd(value),'hint':hint if status!='PASS' else ''})
     report=load_json(recording/'capture_report.json');status=load_json(recording/'recording_status.json')
+    if (recording/'recording_status.json').is_file() and not isinstance(status,dict):status={'complete':False,'error':'recording_status.json cannot be read'}
     # ---- recorder and transport counters
     if (recording/'.recording.lock').exists():add('recorder finished','FAIL','.recording.lock present','the recorder is still running or crashed; wait for it, else re-record')
     if status is not None and not status.get('complete',False):add('recorder complete','FAIL',{'complete':status.get('complete'),'error':status.get('error')},'the laptop could not keep up or the run aborted: re-record (close other programs, check disk space)')

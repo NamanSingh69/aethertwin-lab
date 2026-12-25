@@ -112,3 +112,18 @@ def test_the_comparison_profile_changes_only_stable_people():
     usual,steady=load_config(profiles/'hotspot.yaml'),load_config(profiles/'hotspot_stable_people.yaml')
     assert usual['tracking'].pop('stable_people') is False and steady['tracking'].pop('stable_people') is True
     assert usual==steady
+
+
+# ---- the tables of a replay with only some of the cases ----
+@pytest.mark.parametrize('case,missing',[('one','one_smooth'),('one_smooth','one')])
+@pytest.mark.parametrize('planner',[False,True])
+def test_the_ablation_tables_do_not_need_every_case(tmp_path,capsys,case,missing,planner):
+    import json
+    from tools import mot_scoring,tracker_ablation as ta
+    row={'variant':'shipped','mode':'end_to_end','case':case,'seed':1,'score':mot_scoring.score([(i*DT,[(1,1.,0.,True)],[(7,1.,.1,False)]) for i in range(5)])}
+    if planner:row['planner']={'cover':[[5,5]]*4,'boxes':5,'area':1.,'sweeps':5}
+    rows=tmp_path/'rows.json';rows.write_text(json.dumps([row]),encoding='utf-8');out=tmp_path/'summary.json'
+    ta.main(['table',str(rows),'--out',str(out)]);text=capsys.readouterr().out
+    assert text.count('shipped')==(2 if planner else 1) and 'no recorded run' in text and missing in text
+    result=json.loads(out.read_text(encoding='utf-8'))['variants']['shipped']['end_to_end'];ran,empty=('eight_cases','one_smooth') if case=='one' else ('one_smooth','eight_cases')
+    assert result[ran]['scores']['recall']==1 and (result[ran]['planner'] is not None)==planner and result[empty] is None

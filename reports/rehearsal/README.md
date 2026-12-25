@@ -134,3 +134,17 @@ calibration called its own estimate inconsistent (two halves of the recording 37
 - A full disk was reported as "could not keep up", which sends people looking for a slow laptop.
 - `robocopy` retries a locked file a million times by default; the runbook now limits it.
 - The first run tried to start the live view 4.7 m from the mark, by a mistake in the rehearsal itself; it was refused, correctly.
+
+## The short day (25 December 2026)
+
+The guide's short day (steps 1, 2, 3, 4, 6, 9, 12) from start to end with recorded and simulated data over loopback, 30 s recordings, every
+command that talks to the Pi left out. **Not a lab result.** Runs `day_20261225_*` on this laptop, not in git.
+
+| Run | Laptop | Result |
+|---|---|---|
+| first | busy with other work (processor 96 %) | three of four recordings stopped early (after 13 s, 10 s and 21 s): the recorder allowed the disk writer to fall only 16 frames behind |
+| second, with 256 MB of slack | processor 100 % | all recordings complete, `KEEP`, second copy of 366 files checked, 7 minutes |
+| third, packing on three cores as well | busy | all recordings complete, `KEEP`, second copy checked, map step offered afterwards, 8 minutes |
+
+Packing 96 real camera-and-LiDAR frames (640 x 400), two runs each: 11.0 and 11.9 frames a second on one core, 35.5 and 37.6 on three. The rig delivers 12.
+The files are the same byte for byte (`tests/test_async_recording.py`). Found by rehearsing, not by a test.

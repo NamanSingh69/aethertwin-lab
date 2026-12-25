@@ -1,8 +1,25 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+/**
+ * web/dist is committed and CI compares it with a fresh build. In a source map an imported picture reads
+ * `import.meta.ROLLDOWN_FILE_URL_<id>`, and <id> only counts which asset was loaded first, so it differs from one
+ * build to the next. The maps (never the code) get a constant instead.
+ */
+const stableMaps = (): Plugin => ({
+  name: "aethertwin-stable-maps",
+  apply: "build",
+  generateBundle: {
+    order: "post",
+    handler(_, bundle) {
+      for (const file of Object.values(bundle))
+        if (file.type === "asset" && file.fileName.endsWith(".map"))
+          file.source = String(file.source).replace(/ROLLDOWN_FILE_URL_[\w-]+/g, "ROLLDOWN_FILE_URL_ASSET");
+    },
+  },
+});
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), stableMaps()],
   // The studio build is never the static showcase (vite.showcase.config.ts is);
   // a literal lets the minifier drop every showcase branch and its lazy chunk.
   define: { "import.meta.env.VITE_SHOWCASE": JSON.stringify("0") },

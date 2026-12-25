@@ -185,7 +185,7 @@ def main(argv=None):
             max_age_seconds=budgets.get('max_age_seconds',.5),imu_history_seconds=budgets.get('imu_history_seconds',5.),
             max_imu_samples=budgets.get('max_imu_samples',8192),raw_sink=recorder)
     stop=threading.Event();paused=threading.Event();snapshots=queue.Queue(maxsize=2);failures=[]
-    broadcaster=None
+    broadcaster=None;live_view_failed=[]
     if args.websocket or config['telemetry']['enabled']:
         from visualization.websocket_broadcaster import WebSocketBroadcaster
         broadcaster=WebSocketBroadcaster(config['telemetry']['host'],config['telemetry']['port'])
@@ -221,7 +221,11 @@ def main(argv=None):
                     'recording':None if recorder is None else recorder.status()})
                 state=pipeline.process(frame)
                 halo.publish(state)
-                if broadcaster:broadcaster.publish(state)
+                if broadcaster and not live_view_failed:
+                    try:broadcaster.publish(state)
+                    except RuntimeError as exc:  # the map and the recording go on; the run still ends with this error
+                        live_view_failed.append(exc);traceback.print_exc()
+                        print('WARNING: the live view stopped; mapping and recording go on.',file=sys.stderr,flush=True)
                 if not args.headless:
                     if snapshots.full():
                         try:snapshots.get_nowait();pipeline.dropped_snapshots+=1
@@ -270,7 +274,7 @@ def main(argv=None):
         frame_ids=np.arange(pipeline.frames-len(pipeline.processing_ms),pipeline.frames),
         processing_ms=np.asarray(pipeline.processing_ms),rss_mb=np.asarray(pipeline.memory_mb))
     report=pipeline.report();pipeline.close()
-    if failures:raise failures[0]
+    if failures or live_view_failed:raise (failures+live_view_failed)[0]
     print(json.dumps(report,indent=2));return 0
 
 

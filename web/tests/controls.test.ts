@@ -17,6 +17,8 @@ import {
 import { sendCommand } from "../src/lib/api";
 import { Inspector } from "../src/components/Inspector";
 import App from "../src/App";
+import { ZoneEditor } from "../src/components/ZoneEditor";
+import { loadZonesInForce, sameState } from "../src/lib/zones";
 import { scene, track } from "./fixtures";
 import type { Bootstrap, Zone } from "../src/lib/types";
 const bootstrap: Bootstrap = {
@@ -125,6 +127,16 @@ describe("truthful controls and geometry", () => {
       action: "pause",
     });
   });
+  it("sends a change with the map and run it was built on, not with the newest known", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: "accepted", revision: 5 }) });
+    vi.stubGlobal("fetch", fetchMock);
+    await sendCommand(bootstrap, "set_geofences", {}, 2, { mapRevision: "map-2", sessionId: "run-2" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+      expected_revision: 2,
+      map_revision: "map-2",
+      session_id: "run-2",
+    });
+  });
   it("renders actual entity values with precise clearance and uncertainty labels", () => {
     const html = renderToStaticMarkup(
       createElement(Inspector, {
@@ -150,5 +162,52 @@ describe("truthful controls and geometry", () => {
       expect(menu).toContain(label);
     expect(html).toContain('aria-label="Mobile data source"');
     expect(html).toContain('aria-label="Select tracked entity"');
+  });
+});
+
+describe("zone editor", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const editor = (zones: Zone[] | null) =>
+    renderToStaticMarkup(
+      createElement(ZoneEditor, {
+        inForce: zones && { revision: 4, mapRevision: "map-1", zones },
+        bootstrap: { ...bootstrap, capabilities: { set_geofences: true } },
+        onReload: () => {},
+        onApply: async () => null,
+        onClose: () => {},
+      }),
+    );
+  const applyButton = (html: string) => html.match(/<button[^>]*>Apply zones<\/button>/)![0];
+  it("offers no zone list to send before the configured zones are known", () => {
+    const html = editor(null);
+    expect(applyButton(html)).toContain("disabled");
+    expect(html).not.toContain("Add zone");
+    expect(html).toContain("Waiting for the current zones");
+  });
+  it("starts from the configured zones, also when there are none", () => {
+    const zone: Zone = { name: "Press", center: [0, 0, 1], half_extents: [1, 1, 1], severity_level: 2 };
+    const html = editor([zone]);
+    expect(html).toContain("Press");
+    expect(applyButton(html)).not.toContain("disabled");
+    expect(applyButton(editor([]))).not.toContain("disabled");
+  });
+  it("reads the zones in force with their revision, and tells unknown from none", async () => {
+    const answer = (extra: object) =>
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...bootstrap, session_id: "run-1", ...extra }))));
+    const press = { name: "Press", center: [0, 0, 1], half_extents: [1, 1, 1], yaw: 0.2, severity_level: 2 };
+    answer({ control_revision: 9, zones_in_force: { revision: 7, zones: [press] } });
+    const seven = await loadZonesInForce();
+    expect(seven).toEqual({ revision: 7, mapRevision: "map-1", sessionId: "run-1", zones: [press] });
+    answer({ zones_in_force: { revision: 7, zones: [] } });
+    expect(await loadZonesInForce()).toMatchObject({ revision: 7, zones: [] });
+    answer({ zones_in_force: null });
+    expect(await loadZonesInForce()).toBeNull();
+    answer({});
+    expect(await loadZonesInForce()).toBeUndefined();
+    answer({ zones_in_force: { zones: null, revision: 7 } });
+    await expect(loadZonesInForce()).rejects.toThrow("unreadable");
+    expect(sameState(seven!, { ...seven! })).toBe(true);
+    for (const other of [{ revision: 8 }, { sessionId: "run-2" }, { mapRevision: "map-2" }])
+      expect(sameState(seven!, { ...seven!, ...other })).toBe(false);
   });
 });

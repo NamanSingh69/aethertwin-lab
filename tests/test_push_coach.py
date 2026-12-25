@@ -1,5 +1,5 @@
 """Live guidance while recording (tools/record_raw.py). Synthetic frames and loopback devices only."""
-import json,threading,time
+import json
 import numpy as np
 import pytest
 
@@ -41,20 +41,22 @@ def test_fast_turns_are_called_out_and_counted_and_vibration_is_not():
 
 
 @pytest.mark.parametrize('seconds,complete',[(2.5,True),(4.6,False),(60.,False)])  # the second one comes back just before the end
-def test_an_outage_during_a_recording_is_announced_survived_and_reported(tmp_path,capsys,seconds,complete):
+def test_an_outage_during_a_recording_is_announced_survived_and_reported(tmp_path,capsys,monkeypatch,seconds,complete):
     """A stream that is still silent when the recording ends makes it a failure: its last part is missing."""
     import yaml
     from core.configuration import load_config
-    from tools.record_raw import main
+    from tools import record_raw
     key=tmp_path/'node.key';key.write_text(KEY.hex());key.chmod(0o600);server,_=node();outage=Outage(server,'cloud',seconds)
     config=load_config('config/system_config.yaml')
     config['live'].update(capture_host='127.0.0.1',capture_port=server.address[1],capture_key_file=str(key),camera_width=W,camera_height=H,
                           capture_sync_timeout_seconds=.3,capture_sync_retries=1)
     path=tmp_path/'lab.yaml';path.write_text(yaml.safe_dump(config));out=tmp_path/'rec'
     from ingestion import raw_transport as rt
-    timer=threading.Timer(1.5,lambda:outage.start(rt.host_monotonic()+.1));timer.start()
-    try:code=main(['--config',str(path),'--output',str(out),'--duration','6','--bringup','--allow-synthetic'])
-    finally:timer.cancel();server.close()
+    # Counted from the recorder's own start, not from this test's: on a busy PC the start-up is slow and the stream was back too early.
+    # Back at 6.2 s: after the last whole second, before the source ends at 6.5 (measured: 6.1 to 6.3 is that case).
+    monkeypatch.setattr(record_raw,'Coach',lambda *a:outage.start(rt.host_monotonic()+1.6) or Coach(*a))
+    try:code=record_raw.main(['--config',str(path),'--output',str(out),'--duration','6','--bringup','--allow-synthetic'])
+    finally:server.close()
     report=json.loads((out/'capture_report.json').read_text());text=capsys.readouterr().out
     assert 'NO LiDAR points' in text and report['frames']>5
     if not complete:

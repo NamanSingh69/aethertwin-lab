@@ -50,6 +50,9 @@ On the rig all of this, and the SDK, venv, native and time steps below, ran thro
 `deployment/lab/pi_bootstrap.sh` (`check|packages|sdks|env|native|network|time|inventory`), shipped
 from the laptop with `PI=labpi@<lease> deployment/lab/lab_sync.sh push-pi`; log in
 [`bootstrap.log`](../reports/hardware/pi/bootstrap.log).
+The `sdks` step stops with an error when a download or the Unitree build fails; fix that and run it again. Without
+internet it still works if both SDK folders, with the pinned revision, are already on the Pi. If only the Unitree
+examples fail to build, go on with `env`, `native`, `network` and `time` one by one: they do not need the examples.
 
 **Debian 13 (trixie) / Python 3.13 notes** (current Imager images):
 - Python is 3.13.5. The capture venv needs scipy (`requirements-pi.txt`), and `pyorbbecsdk2==2.1.2`

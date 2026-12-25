@@ -295,3 +295,49 @@ def test_rendering_backend_requires_explicit_supported_selection(monkeypatch):
     monkeypatch.setattr(render_backend.sys,"platform","linux")
     with pytest.raises(RuntimeError): render_backend.configure_rendering("mesa")
     assert render_backend.configure_rendering("native")["name"]=="Native Open3D rendering"
+
+
+def test_a_dead_telemetry_server_is_reported_by_publish_and_close(monkeypatch):
+    import pytest
+    server=WebSocketBroadcaster(port=0).start()
+    monkeypatch.setattr(server._incoming,"get_nowait",lambda:1/0)
+    server._thread.join(5)
+    assert not server._thread.is_alive()
+    with pytest.raises(RuntimeError,match="WebSocket server failed") as failure: server.publish(sample_state())
+    assert failure.value.__cause__ is server._error
+    with pytest.raises(RuntimeError,match="WebSocket server failed"): server.close()
+
+
+def test_the_newest_state_is_kept_when_the_server_empties_the_queue_first():
+    class ServerWasFaster(queue.Queue):
+        def get_nowait(self):
+            super().get_nowait()  # the server thread took the waiting state just before publish() could
+            raise queue.Empty
+    server=WebSocketBroadcaster(port=0); server._thread=threading.current_thread()
+    server._incoming=ServerWasFaster(maxsize=1); server._incoming.put("older")
+    server.publish("newest")
+    assert list(server._incoming.queue)==["newest"] and server.dropped_frames==0
+
+
+def test_one_state_that_cannot_be_sent_is_skipped_and_counted_not_fatal(capsys):
+    server=WebSocketBroadcaster(port=0).start()
+    def send(state):
+        done=server.published_frames+server.invalid_frames;server.publish(state)
+        for _ in range(500):
+            if server.published_frames+server.invalid_frames>done:return
+            time.sleep(.01)
+        raise AssertionError("the server took nothing")
+    for bad in ({"not_json":{1,2}},{"nor_this":{3}}):send(replace(sample_state(),diagnostics=bad))
+    send(sample_state());server.close()
+    assert (server.invalid_frames,server.published_frames)==(2,1)
+    assert capsys.readouterr().err.count("live view")==1          # said once, not for every frame
+
+
+def test_a_dead_live_view_does_not_stop_the_run_but_the_run_ends_with_its_error(tmp_path,monkeypatch,capsys):
+    import main,pytest
+    calls=[]
+    def dead(self,state):calls.append(1);raise RuntimeError("WebSocket server failed")
+    monkeypatch.setattr(WebSocketBroadcaster,"publish",dead)
+    with pytest.raises(RuntimeError,match="WebSocket server failed"):
+        main.main(["--mode","sim","--headless","--max-frames","3","--websocket","--device","cpu","--output",str(tmp_path)])
+    assert len(calls)==1 and json.loads((tmp_path/"benchmark.json").read_text(encoding="utf-8"))["frames"]==3

@@ -2,10 +2,9 @@
 
 **Nothing here will be ordered (decided 25 December): lab stock and friends only. What replaces each missing part: [`BACKUP_PLAN.md`](BACKUP_PLAN.md).**
 
-Prices are from web search results on 23 Dec 2026 and were **not** checked on the live
-pages; delivery of 3-7 days is an estimate, so order by about **27 December** for 5 January. Look in the lab's stock first.
+Prices are from web searches on 23 December 2026, not checked on the live pages; they only show what a part would cost.
 
-## 1. Buy or find first (small, and each removes a known problem)
+## 1. Ask for these first (small, and each removes a known problem)
 
 | Item | Why | Price seen |
 |---|---|---|

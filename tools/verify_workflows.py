@@ -8,6 +8,11 @@ sys.path.insert(0,str(ROOT))
 from tools.browser_stability_run import source_hashes
 
 
+def shown(path):
+    """Relative to the repository when the evidence lies in it, else the full path (ROOT/path opens both)."""
+    return str(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path)
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,required=True)
@@ -50,13 +55,13 @@ def main(argv=None):
             previous_log=ROOT/old['log']
             if previous_log.exists():
                 archived=previous_log.with_name(previous_log.stem+f'.attempt-{len(previous)}.log')
-                previous_log.rename(archived);previous[-1]['log']=str(archived.relative_to(ROOT))
+                previous_log.rename(archived);previous[-1]['log']=shown(archived)
         command=[sys.executable,'main.py',*cases[name][0],'--threads','2'];log=output/f'{name}.log'
         hashes=source_hashes();started=time.monotonic()
         with log.open('w',encoding='utf-8') as stream:
             result=subprocess.run(command,cwd=ROOT,stdout=stream,stderr=subprocess.STDOUT,timeout=900)
         report['checks'][name]={'command':command,'exit_code':result.returncode,'expected_exit_code':cases[name][1],
-            'passed':result.returncode==cases[name][1],'wall_seconds':time.monotonic()-started,'log':str(log.relative_to(ROOT)),
+            'passed':result.returncode==cases[name][1],'wall_seconds':time.monotonic()-started,'log':shown(log),
             'source_sha256':hashes}
         if previous:report['checks'][name]['previous_attempts']=previous
         report['checkpoint_sha256']=before_checkpoint

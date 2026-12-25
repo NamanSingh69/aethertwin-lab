@@ -99,6 +99,12 @@ export function Icon({ name, size = 19 }: { name: string; size?: number }) {
         <path d="M3 3h18v18H3ZM3 9h18M3 15h18M9 3v18M15 3v18" />
       </>
     ),
+    lock: (
+      <>
+        <path d="M5 11h14v10H5Z" />
+        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+      </>
+    ),
     link: (
       <>
         <path d="m10 14 4-4M8 16l-2 2a3 3 0 0 1-4-4l4-4m10-2 2-2a3 3 0 0 1 4 4l-4 4" />

@@ -108,6 +108,10 @@ export interface Bootstrap {
   appearance_url?: string | null;
   stream_url?: string;
   control_revision: number;
+  /** One run of a source; new after a restart, a source switch or a seek. */
+  session_id?: string;
+  /** The zones the pipeline uses now and the revision they belong to: null while a command is open, absent from an older service. */
+  zones_in_force?: { revision: number; zones: Zone[] } | null;
   capabilities: Record<string, any>;
   latest: Metadata | null;
   paused?: boolean;
