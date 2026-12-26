@@ -38,7 +38,8 @@ interview question. Check the role line against what you personally did before u
 ## Words to avoid, and why
 
 - "0 dropped frames" for the live run: the loop processes the newest sweep and skips older ones by design (about
-  half of what the LiDAR sends). What was zero is dropped scene snapshots and transport losses.
+  half of what the LiDAR sends). What was zero is dropped scene snapshots.
+  Frames lost on the way were not counted in that run.
 - "Accurate to 3.4 cm": 3.4 cm is how well a scan fits the project's own twin, not accuracy against ground truth.
 - "Real-time": 140 ms a frame is about 6 frames a second; the 35 ms target is not met.
 - "Autonomous robot" or "navigation" in the past tense: planning runs in simulation and the cart is pushed by hand.

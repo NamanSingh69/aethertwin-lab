@@ -29,7 +29,7 @@ LiDAR sees from the start mark only. Files: `twin_static/`.
 ## 15-minute LiDAR-only live run (`--parked --lidar-only`, GPU, Wi-Fi)
 | | |
 |---|---|
-| Parked localization | accepted on the first attempt: fitness 0.985, ICP RMSE 3.4 cm, correction 0.14 m / 1.3 deg (a fit to the twin, not accuracy) |
+| Parked localization | accepted on the first attempt: fitness 0.985, ICP RMSE 3.4 cm, correction 0.14 m / 1.3 deg (a fit to the twin, not accuracy). Values: `live_run_lidar_only_15min/parked_localization.json` |
 | Frames processed | 5,510 in 900 s: 6.1 a second end to end (the L2 sends ~12; the newest sweep is processed, older ones dropped by design) |
 | Processing per frame | p50 140 ms, p95 216 ms, max 940 ms (localization 48, occupancy 37, perception and tracking 55 ms at p50) |
 | Memory | 1.51 GB at start, 1.64 GB at the end, flat in the second half |

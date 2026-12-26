@@ -208,7 +208,7 @@ td.m { color: #9a3412; font-size: 9.2pt; }
           <div class="box"><b>Static replay site</b><small>recorded session</small></div>
         </div>
       </div>
-      <div class="cap"><b>Fig. 1:</b> System architecture as built. Orange: hardware on the cart; numbered blocks run on the laptop; green: what people see. All software is our own code (Python 3.12 and TypeScript).</div>
+      <div class="cap"><b>Fig. 1:</b> System architecture as built. Orange: hardware on the cart; numbered: on the laptop; green: what people see. Our own pipeline, built on Open3D, PyTorch and Unitree's LiDAR SDK.</div>
 
       <div class="modes">
         <div>
@@ -221,7 +221,7 @@ td.m { color: #9a3412; font-size: 9.2pt; }
         </div>
         <div>
           <h4>Engineering and testing</h4>
-          <p>Own raw-sensor transport protocol; 713 automated Python tests (21 Nov), web unit and Playwright E2E tests, local CI. Libraries: NumPy, SciPy, Open3D, OpenCV, PyTorch, MuJoCo.</p>
+          <p>Own raw-sensor transport protocol; 713 automated Python tests (21 Nov, Linux container), web unit and Playwright E2E tests. Libraries: NumPy, SciPy, Open3D, OpenCV, PyTorch, MuJoCo.</p>
         </div>
         <div class="ph">
           <img src="assets/cart_in_lab_crop.jpg" alt="The sensor cart on the lab floor" style="height:23mm;">
@@ -239,14 +239,14 @@ td.m { color: #9a3412; font-size: 9.2pt; }
       <table>
         <thead><tr><th style="width:27%">Test</th><th style="width:50%">Result</th><th>What the number means</th></tr></thead>
         <tbody>
-          <tr><td><span class="tg b">BENCH</span>First Pi-to-laptop stream over Wi-Fi</td><td class="v">60 s · 716 frames · 0 lost · 5.17 MB/s</td><td class="m">transport works; rig standing still</td></tr>
-          <tr><td><span class="tg b">BENCH</span>Long stationary stream</td><td class="v">600 s · 7,171 frames · 0 lost · clocks within ±0.9 ms</td><td class="m">rig standing still</td></tr>
+          <tr><td><span class="tg b">BENCH</span>First Pi-to-laptop stream over Wi-Fi</td><td class="v">60 s · 716 frames · 0 lost · 4.8 MB/s</td><td class="m">transport works; rig standing still</td></tr>
+          <tr><td><span class="tg b">BENCH</span>Long stationary stream</td><td class="v">600 s · 7,171 frames · 0 lost · clock error bound: median 0.85, max 21 ms</td><td class="m">rig standing still</td></tr>
           <tr><td><span class="tg b">BENCH</span>Pose spread, rig never moved</td><td class="v">42 mm</td><td class="m">static precision, not accuracy</td></tr>
           <tr><td><span class="tg l">LAB 5 NOV</span>Recording on the cart</td><td class="v">120 s · 1,435 sweeps at 11.98 Hz · 0 lost · IMU 251 Hz</td><td class="m">real lab, one session</td></tr>
           <tr><td><span class="tg l">LAB 5 NOV</span>Lab twin from that recording</td><td class="v">359 scans · 14,093 measured cells · 61,367 surface points</td><td class="m">one viewpoint; floor from the tape</td></tr>
           <tr><td><span class="tg l">LAB 5 NOV</span>Live run localized on the twin</td><td class="v">fitness 0.985 · ICP RMSE 3.4 cm</td><td class="m">a fit, not accuracy</td></tr>
-          <tr><td><span class="tg l">LAB 5 NOV</span>Live run, LiDAR-only, over Wi-Fi</td><td class="v">15 min · 5,510 frames · 0 drops · p50 140 / p95 216 ms a frame · memory flat 1.51–1.64 GB</td><td class="m">processing time per frame, not latency</td></tr>
-          <tr><td><span class="tg r">REHEARSAL</span>Exact (same-result) speed-ups</td><td class="v">p50 381 → 240 ms a frame</td><td class="m">10-min runs on recorded data</td></tr>
+          <tr><td><span class="tg l">LAB 5 NOV</span>Live run, LiDAR-only, over Wi-Fi</td><td class="v">15 min · 5,510 frames · p50 140 / p95 216 ms a frame · memory flat 1.51–1.64 GB</td><td class="m">not latency; about half the sweeps skipped</td></tr>
+          <tr><td><span class="tg r">REHEARSAL</span>Exact (same-result) speed-ups</td><td class="v">p50 381 → 240 ms a frame</td><td class="m">30-min run, then 10-min run; recorded data</td></tr>
           <tr><td><span class="tg r">REHEARSAL</span>30-min endurance run</td><td class="v">no errors</td><td class="m">recorded real data, real transport; not live</td></tr>
         </tbody>
       </table>
@@ -277,8 +277,8 @@ td.m { color: #9a3412; font-size: 9.2pt; }
       <h3>Conclusions</h3>
       <div class="inner">
         <ul class="dia">
-          <li>The <b>full chain runs on real hardware</b>, cart to browser, with 0 lost frames in every stream.</li>
-          <li>A <b>lab twin</b> was built; a 15-min LiDAR-only live run held against it, memory flat.</li>
+          <li>The <b>full chain runs on real hardware</b>, cart to browser, with 0 lost frames on the bench and in the lab recording.</li>
+          <li>A <b>lab twin</b> was built; a 15-min LiDAR-only live run found its start position on it, memory flat.</li>
           <li><b>Limits:</b> uncalibrated, no ground truth, not autonomous; well above 35 ms.</li>
         </ul>
       </div>

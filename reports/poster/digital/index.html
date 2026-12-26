@@ -160,7 +160,7 @@ html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
       <ul class="bul">
         <li><b>Motivation:</b> floor plans and photos lose a lab's 3D geometry; range and depth sensors on a mobile platform can capture it.</li>
         <li><b>What we built:</b> a small wheeled cart (22.9 x 15.2 cm, <b>pushed by hand, motors off</b>) carrying a Unitree L2 4D LiDAR and an Orbbec Gemini 336L RGB-D camera, with a Raspberry Pi 5 streaming raw sensor data over Wi-Fi to a laptop that builds the twin.</li>
-        <li><b>All software is ours</b> (Python 3.12 + TypeScript), from sensor transport to studio.</li>
+        <li><b>Our own pipeline</b> (Python 3.12 + TypeScript), built on Open3D, PyTorch and Unitree's LiDAR SDK.</li>
       </ul>
     </div>
   </section>
@@ -170,7 +170,7 @@ html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
       <ul class="obj">
         <li><span class="n">1</span><span><b>Capture</b> lab geometry with a mobile scanning workflow.<span class="d">Lab recorded from the cart; twin from one viewpoint. Today's moving scan failed QA.</span></span><span class="st part">PARTLY</span></li>
         <li><span class="n">2</span><span><b>Integrate</b> LiDAR and RGB-D in one pipeline and a common frame.<span class="d">Synchronizer built; camera-LiDAR calibration not done, so the live run was LiDAR-only.</span></span><span class="st part">PARTLY</span></li>
-        <li><span class="n">3</span><span><b>Align</b> scans and <b>reconstruct</b> the lab in 3D.<span class="d">ICP + pose graph, occupancy, TSDF and a Poisson mesh twin of the lab.</span></span><span class="st ok"><svg class="tick" viewBox="0 0 16 16"><path d="M2 8.5l4 4 8-9" fill="none" stroke="#17663a" stroke-width="2.6" stroke-linecap="round"/></svg>DONE</span></li>
+        <li><span class="n">3</span><span><b>Align</b> scans and <b>reconstruct</b> the lab in 3D.<span class="d">ICP + pose graph, occupancy, Poisson mesh of the lab. TSDF awaits calibration.</span></span><span class="st ok"><svg class="tick" viewBox="0 0 16 16"><path d="M2 8.5l4 4 8-9" fill="none" stroke="#17663a" stroke-width="2.6" stroke-linecap="round"/></svg>DONE</span></li>
         <li><span class="n">4</span><span><b>Visualize</b> the result interactively.<span class="d">React 19 + Three.js browser studio, "What is this?" explainer, static replay site.</span></span><span class="st ok"><svg class="tick" viewBox="0 0 16 16"><path d="M2 8.5l4 4 8-9" fill="none" stroke="#17663a" stroke-width="2.6" stroke-linecap="round"/></svg>DONE</span></li>
         <li><span class="n">5</span><span><b>Validate</b> in simulation and on replayed data before live use.<span class="d">Rehearsals on recorded real data, then a 15-min LiDAR-only live run on the rig.</span></span><span class="st ok"><svg class="tick" viewBox="0 0 16 16"><path d="M2 8.5l4 4 8-9" fill="none" stroke="#17663a" stroke-width="2.6" stroke-linecap="round"/></svg>DONE</span></li>
       </ul>
@@ -252,7 +252,7 @@ html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
     </svg>
     <div class="chips">
       <span class="chip k">SOFTWARE</span><span class="chip">Python 3.12</span><span class="chip">NumPy · SciPy [6,7]</span><span class="chip">Open3D [3]</span><span class="chip">OpenCV [4]</span><span class="chip">PyTorch [5]</span><span class="chip">React 19 · Three.js</span>
-      <span class="chip k" style="margin-left:8px">TESTS</span><span class="chip">713 Python tests</span><span class="chip">web unit + Playwright E2E</span><span class="chip">local CI</span>
+      <span class="chip k" style="margin-left:8px">TESTS</span><span class="chip">713 Python tests</span><span class="chip">web unit + Playwright E2E</span><span class="chip">Linux, 21 Nov</span>
     </div>
   </div>
 </section>
@@ -262,11 +262,11 @@ html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   <h3>Experimental Results</h3>
   <div class="inner" style="gap:6px">
     <div class="tiles">
-      <div class="tile"><div class="v"><span class="cu" data-to="716">716</span> <small>frames</small></div><div class="w"><b>0 lost</b> in the first 60 s Pi-to-laptop stream over Wi-Fi, <span class="cu" data-to="5.17" data-d="2">5.17</span> MB/s.</div><div class="s">bench · stationary</div></div>
-      <div class="tile"><div class="v"><span class="cu" data-to="7171">7,171</span> <small>frames</small></div><div class="w"><b>0 lost</b> in a 600 s stream; clocks agreed within ±0.9 ms.</div><div class="s">bench · stationary</div></div>
+      <div class="tile"><div class="v"><span class="cu" data-to="716">716</span> <small>frames</small></div><div class="w"><b>0 lost</b> in the first 60 s Pi-to-laptop stream over Wi-Fi, <span class="cu" data-to="4.8" data-d="1">4.8</span> MB/s.</div><div class="s">bench · stationary</div></div>
+      <div class="tile"><div class="v"><span class="cu" data-to="7171">7,171</span> <small>frames</small></div><div class="w"><b>0 lost</b> in a 600 s stream; clock error bound: median 0.85, max 21 ms.</div><div class="s">bench · stationary</div></div>
       <div class="tile"><div class="v"><span class="cu" data-to="1435">1,435</span> <small>sweeps</small></div><div class="w">120 s lab recording on the cart at <span class="cu" data-to="11.98" data-d="2">11.98</span> Hz, 0 lost; IMU at 251 Hz.</div><div class="s">lab · 5 Nov</div></div>
       <div class="tile"><div class="v"><span class="cu" data-to="61367">61,367</span> <small>points</small></div><div class="w">Surface points of the lab twin: 359 scans, 14,093 measured cells. One viewpoint; floor from the tape.</div><div class="s">lab · 5 Nov</div></div>
-      <div class="tile"><div class="v"><span class="cu" data-to="5510">5,510</span> <small>frames</small></div><div class="w"><b>15 min live</b> on the real rig over Wi-Fi, <b>LiDAR-only</b>: 0 drops, memory flat 1.51-1.64 GB.</div><div class="s">live · 5 Nov</div></div>
+      <div class="tile"><div class="v"><span class="cu" data-to="5510">5,510</span> <small>frames</small></div><div class="w"><b>15 min live</b> on the rig, <b>LiDAR-only</b>: about half the sweeps skipped by design; memory 1.51-1.64 GB.</div><div class="s">live · 5 Nov</div></div>
       <div class="tile warn"><div class="v"><span class="cu" data-to="0.985" data-d="3">0.985</span> <small>fitness</small></div><div class="w">Live run localized against the twin, ICP RMSE <span class="cu" data-to="3.4" data-d="1">3.4</span> cm. <span class="not">A fit, NOT accuracy.</span></div><div class="s">live · 5 Nov</div></div>
       <div class="tile warn"><div class="v"><span class="cu" data-to="42">42</span> <small>mm</small></div><div class="w">Pose spread of a rig that never moved: static precision, <span class="not">NOT accuracy.</span></div><div class="s">bench · stationary</div></div>
       <div class="tile"><div class="v"><span class="cu" data-to="30">30</span> <small>min</small></div><div class="w">Rehearsal with <b>no errors</b>: recorded real data replayed through the real transport. <span class="not">Not live.</span></div><div class="s">rehearsal · recorded data</div></div>
@@ -274,14 +274,14 @@ html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
     <div class="lat">
       <svg id="lat" viewBox="0 0 1180 150" role="img" aria-label="Processing time per frame: rehearsals 381 to 240 ms p50, LiDAR-only live run 140 ms p50, 35 ms target not met">
         <text x="0" y="14" font-size="14" font-weight="700" fill="#1d3f8f">Processing time per frame (p50), lower is better</text>
-        <text x="0" y="29" font-size="11" fill="#5a6475">Rehearsals: 10-min runs on recorded data; only exact (same-result) software speed-ups between them. Live: different configuration (LiDAR-only), so the bars are not one series.</text>
+        <text x="0" y="29" font-size="11" fill="#5a6475">Rehearsals: a 30-min run, then a 10-min run, on recorded data; only exact (same-result) software speed-ups between them. Live: different configuration (LiDAR-only), so the bars are not one series.</text>
         <g id="axis" font-size="10" fill="#5a6475"></g>
         <line id="tgt" x1="0" y1="36" x2="0" y2="128" stroke="#c62f2f" stroke-width="2" stroke-dasharray="6 4"/>
         <text id="tgtl" x="0" y="146" font-size="11" font-weight="700" fill="#c62f2f">35 ms target · NOT MET</text>
         <g font-size="12">
-          <text x="0" y="52" font-weight="700">Rehearsal, before</text><text x="0" y="64" font-size="10" fill="#5a6475">recorded data, 10 min</text>
+          <text x="0" y="52" font-weight="700">Rehearsal, before</text><text x="0" y="64" font-size="10" fill="#5a6475">recorded data, 30 min</text>
           <rect id="b1" x="210" y="42" height="21" width="0" fill="#9dbcea" rx="2"/><text id="t1" x="0" y="57" font-weight="700" fill="#1b2333">381 ms</text>
-          <text x="0" y="80" font-weight="700">Rehearsal, after speed-ups</text><text x="0" y="92" font-size="10" fill="#5a6475">same data, exact speed-ups</text>
+          <text x="0" y="80" font-weight="700">Rehearsal, after speed-ups</text><text x="0" y="92" font-size="10" fill="#5a6475">same data, 10 min, exact speed-ups</text>
           <rect id="b2" x="210" y="70" height="21" width="0" fill="#2a56b8" rx="2"/><text id="t2" x="0" y="85" font-weight="700" fill="#1b2333">240 ms</text>
           <text x="0" y="108" font-weight="700">Live run on the rig</text><text x="0" y="120" font-size="10" fill="#5a6475">LiDAR-only, Wi-Fi, 15 min</text>
           <rect id="b3" x="210" y="98" height="21" width="0" fill="#0f8a7e" rx="2"/><line id="p95" x1="0" y1="94" x2="0" y2="123" stroke="#0f8a7e" stroke-width="2"/><text id="t3" x="0" y="113" font-weight="700" fill="#1b2333">140 ms (p95 216 ms)</text>
@@ -332,8 +332,8 @@ html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
     <div class="inner">
       <ul class="bul">
         <li>The whole chain runs on <b>real hardware</b>: sensors on a cart, a Pi 5 streaming raw data over Wi-Fi, a laptop building the twin, a browser studio showing it.</li>
-        <li>The transport lost <b>0 frames</b> in the bench streams, the lab recording and the live run.</li>
-        <li>A <b>lab twin</b> was built from a hand-pushed recording, and a <b>15-min LiDAR-only live run</b> held its place against it.</li>
+        <li>The transport lost <b>0 frames</b> in the bench streams and the lab recording.</li>
+        <li>A <b>lab twin</b> was built from a recording with the cart parked. A <b>15-min LiDAR-only live run</b> found its start position on it.</li>
         <li>Per-frame time is far from the 35 ms target; accuracy is unmeasured.</li>
       </ul>
     </div>

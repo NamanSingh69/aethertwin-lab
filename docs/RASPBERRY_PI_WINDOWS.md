@@ -293,7 +293,7 @@ When the rig rides on the cart, the L2 stays on the Pi's Ethernet port (static
 over the laptop's Windows Mobile Hotspot: laptop 192.168.137.1, Pi on a DHCP
 lease such as 192.168.137.37 on `wlan0`. `config/profiles/hotspot.yaml` (used
 on both ends) sets this up. It has run once on the real devices: 60 s parked, in
-bring-up mode, 716 synchronised frames with no loss at 5.17 MB/s
+bring-up mode, 716 synchronised frames with no loss at 4.8 MB/s
 ([report](../reports/hardware/pi/README.md#first-end-to-end-stream-pi-to-laptop-over-the-wi-fi-hotspot)).
 Moving, calibrated and longer runs are not done; the budget and matrix numbers
 below are synthetic loopback on the laptop.

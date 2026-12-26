@@ -243,7 +243,7 @@ export type ProofStatus = "done" | "partial" | "not_yet";
 
 export const PROOF: Array<{ item: string; status: ProofStatus; detail: string }> = [
   { item: "Full pipeline runs end to end", status: "done", detail: "On simulated sensors, on recorded replays and, LiDAR-only, on the real rig." },
-  { item: "Automated tests", status: "done", detail: "713 Python tests passed on 21 Nov 2026 on a local CI, beside web unit, browser and accessibility tests." },
+  { item: "Automated tests", status: "done", detail: "713 Python tests passed on 21 Nov 2026 in a Linux container, beside web unit, browser and accessibility tests." },
   { item: "Real sensors connected", status: "partial", detail: "The laser scanner and its motion sensor ran live for 15 minutes. The depth camera streams but is not fused." },
   { item: "Speed on the real rig", status: "partial", detail: "140 ms a frame at the median, LiDAR-only, against a 35 ms target." },
   { item: "Calibration between laser and camera", status: "not_yet", detail: "The procedure is written and waits for a target session." },

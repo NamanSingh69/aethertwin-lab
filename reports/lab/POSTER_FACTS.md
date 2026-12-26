@@ -12,24 +12,25 @@ Institute of Industrial Technology (Deemed to be University), Bhubaneswar; GROUP
 - Built rig: Unitree L2 4D LiDAR (upright, window 9.0 cm above the floor) + Gemini 336L (21 cm in front, 2.5 cm
   higher) on a small wheeled cart **pushed by hand (motors off)**; Raspberry Pi 5 capture node on the cart; raw
   sensor stream over the laptop's Wi-Fi hotspot to a Windows laptop (RTX 4070 Laptop GPU). Cart 22.9 x 15.2 cm.
-- Software (all ours, Python 3.12 + TypeScript): raw-sensor transport protocol (Pi -> laptop, authenticated),
-  LiDAR/IMU/RGB-D synchronizer, IMU deskew, ICP scan registration with pose graph, log-odds occupancy + TSDF,
+- Software (our own pipeline, Python 3.12 + TypeScript, built on Open3D, PyTorch and Unitree's LiDAR SDK): raw-sensor transport protocol (Pi -> laptop, authenticated),
+  LiDAR/IMU/RGB-D synchronizer, IMU deskew, ICP scan registration with pose graph, log-odds occupancy + TSDF (built, but not
+  used for the lab twin: it needs the calibrated camera),
   Poisson mesh twin, perception CNN + 9-DoF Kalman tracker, risk fields and protected zones, planner; FastAPI
   command center; React 19 + Three.js browser studio (binary scene protocol); "What is this?" explainer; a static
-  public replay site (showcase). 713 automated Python tests (21 Nov 2026, `reports/test_suite/README.md`) + web unit and Playwright E2E tests, local CI.
+  public replay site (showcase). 713 automated Python tests (21 Nov 2026, in a Linux container, `reports/test_suite/README.md`) + web unit and Playwright E2E tests.
 - Localization: "parked" mode, the cart localizes once against the twin, then holds.
 
 ## Measured numbers (say exactly what each one is)
 | Number | What it is | Source |
 |---|---|---|
-| 60 s, 716 frames, 0 lost, 5.17 MB/s | first Pi-to-laptop stream over Wi-Fi (bench) | reports/hardware/pi/README.md |
-| 600 s, 7,171 frames, 0 lost, clocks within ±0.9 ms | long stationary stream (bench) | docs/history/lab_2026-11.md |
+| 60 s, 716 frames, 0 lost, 4.8 MB/s | first Pi-to-laptop stream over Wi-Fi (bench) | reports/hardware/pi/README.md |
+| 600 s, 7,171 frames, 0 lost, clock error bound: median 0.85 ms, p95 9.3 ms, max 21 ms | long stationary stream (bench) | docs/history/lab_2026-11.md, fig3a |
 | 42 mm pose spread | static precision of a rig that never moved (bench), NOT accuracy | docs/history/lab_2026-11.md |
 | 120 s, 1,435 sweeps at 11.98 Hz, 0 lost, IMU 251 Hz | lab recording on the cart, 5 Nov | reports/lab/README.md |
 | 359 scans, 14,093 measured cells, 61,367 surface points | the lab twin built from that recording (one viewpoint; floor from the tape) | reports/lab/README.md |
 | fitness 0.985, ICP RMSE 3.4 cm | live run localized against the twin: a FIT, NOT accuracy | reports/lab/README.md |
-| 15 min live, 5,510 frames, p50 140 ms / p95 216 ms a frame, 0 drops, memory flat 1.51-1.64 GB | LiDAR-only live run on the real rig over Wi-Fi, 5 Nov | reports/lab/README.md |
-| 381 -> 240 ms p50 a frame | exact (same-result) software speed-ups, 10-min rehearsals on recorded data | reports/rehearsal/README.md, fig7 |
+| 15 min live, 5,510 frames, p50 140 ms / p95 216 ms a frame, memory flat 1.51-1.64 GB | LiDAR-only live run on the real rig over Wi-Fi, 5 Nov; the newest sweep is processed, about half are skipped by design; frames lost on the way were not counted, so never say "0 lost" or "0 drops" here | reports/lab/README.md |
+| 381 -> 240 ms p50 a frame | exact (same-result) software speed-ups; a 30-min rehearsal, then a 10-min one, on recorded data | reports/rehearsal/README.md, fig7 |
 | 30-min rehearsal, no errors | recorded real data replayed through the real transport (not live) | reports/rehearsal/README.md |
 
 ## Not measured / not done (must be stated, never implied)

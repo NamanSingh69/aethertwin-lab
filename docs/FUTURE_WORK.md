@@ -25,7 +25,9 @@ and a measured 30-minute run so `hardware_verified` can become true.
 in rehearsal. An L2 sweep holds about 5,300 points, too sparse to register frame to frame.
 
 - Replace the fixed window with LiDAR-inertial odometry: an IMU-propagated state (iterated error-state Kalman filter)
-  registered against a persistent local map, the approach of FAST-LIO2 and Point-LIO.
+  registered against a persistent local map, the approach of FAST-LIO2 and Point-LIO. A local map alone was not enough:
+  on the real parked L2, RKO-LIO and KISS-ICP followed the scan pattern instead of the room
+  (`reports/odometry/README.md`). Any candidate must first pass the parked test there.
 - Scan-to-twin relocalization at a low rate to remove drift; gravity from the IMU pins roll and pitch, so the search
   is x, y, z and yaw.
 - Cross-check offline on our recordings against an open-source baseline (GLIM or FAST-LIO2) before trusting it live.

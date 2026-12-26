@@ -94,8 +94,8 @@ colour, sweep-aligned camera forwarding. Robot parked. Recorded with
 | Synchronised frames | 716 in 60.2 s (11.9 Hz), one segment, one connection |
 | Losses | 0 missing clouds, 0 missing camera frames, 0 IMU breaks or missing samples, 0 out-of-order drops, 0 clock jumps |
 | Receiver rates | IMU 260.8/s, clouds 12.0/s, camera 14.9/s (sweep-aligned) |
-| Wi-Fi bandwidth | 5.17 MB/s average (4.2–5.5 per 5 s window) |
-| Pi-to-laptop clock | error bound ±4.9 ms (best round-trip delay 9.8 ms), residual 1.7 ms, jitter 13 ms |
+| Wi-Fi bandwidth | 4.8 MB/s average (4.2–5.5 per 5 s window) |
+| Pi-to-laptop clock | error bound ±4.9 ms at the end of the run (best round-trip delay 9.8 ms), residual 1.7 ms, jitter 13 ms |
 | Arrival latency, p50 / p95 | IMU 18 / 46 ms, cloud 99 / 126 ms (includes the 84 ms sweep), camera 53 / 70 ms |
 | Replay | all 716 frames have RGB and depth; ~5190 points and 44 IMU samples per sweep; sweeps 83.6 ms; camera within ±20 ms of the sweep end (median -3.3 ms); depth valid 72 %; timestamps increasing |
 
@@ -109,8 +109,8 @@ colour, sweep-aligned camera forwarding. Robot parked. Recorded with
 | Synchronised frames | 7171 in 600.2 s (11.95 Hz), one segment, one connection |
 | Losses | 0 missing clouds, camera frames or IMU samples; 0 IMU breaks, out-of-order drops or clock jumps |
 | Receiver rates | IMU 249.9/s, clouds 11.95/s, camera 12.8/s (sweep-aligned) |
-| Bandwidth | 4.33 MB/s average |
-| Pi-to-laptop clock | error bound ±0.9 ms (best round-trip 1.8 ms), jitter 11 ms |
+| Bandwidth | 4.9 MB/s average |
+| Pi-to-laptop clock | error bound over the run: median 0.85 ms, p95 9.3 ms, max 21 ms ([fig3a](../../submission/figures/fig3a_transport_timeseries.png)); at the end 0.9 ms (best round-trip 1.8 ms), jitter 11 ms |
 | Arrival latency, p50 / p95 | IMU 10 / 36 ms, cloud 99 / 116 ms, camera 55 / 68 ms |
 | Pi | 65 °C with no cooler fitted. **19 under-voltage events, each about 8 s, between 18:20 and 18:22 Pi time, near the end of the run** (3 A charger with `usb_max_current_enable=1`); no camera disconnects and no data loss. An official 5 A supply and the active cooler are needed for the 30-minute run. |
 

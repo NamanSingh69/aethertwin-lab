@@ -68,7 +68,8 @@ p95 570 ms a frame (plain profile) at first and p50 240 / p95 296 ms after exact
 
 1. Measure the camera/LiDAR calibration. Supplied calibration is simulation-only.
 2. Record a moving commissioning scan that passes QA; the 5 November push failed
-   (stopped after 81 s, turns up to 109 deg/s) and was not built.
+   (LiDAR silent for 9.6 s, stopped after 81 s, turns up to 109 deg/s). It was built
+   later as a test: 244 scans, no ground truth.
 3. Survey landmark spans and run latency trials; neither has a number yet.
 4. Do the 30-minute hardware run; `hardware_verified` stays false until then.
    35 ms remains a processing target that has not been met.

@@ -59,7 +59,7 @@ was calibrated). The 60 s recording loops, and it has no people walking, so trac
 
 ## Numbers you may quote (all measured except the labelled illustration; source in brackets)
 
-- First Pi-to-laptop stream over Wi-Fi: 60 s, 716 frames, zero loss, 5.17 MB/s (`reports/hardware/pi/README.md`).
+- First Pi-to-laptop stream over Wi-Fi: 60 s, 716 frames, zero loss, 4.8 MB/s (`reports/hardware/pi/README.md`).
 - A rig that never moved: pose spread 42 mm with 4 sweeps per scan and the IMU bias, 13.7 m with 1 sweep per scan
   (`docs/history/lab_2026-11.md`, overnight table). That is static precision (pose jitter), not accuracy.
 - 30-minute parked live rehearsal on recorded real data: no errors, 2.6 cm ICP registration RMSE against the twin, memory

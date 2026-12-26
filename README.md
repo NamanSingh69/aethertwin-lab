@@ -227,7 +227,8 @@ The bundled checkpoint was selected on validation performance after a 24-epoch
 run initialized from the supplied masked-pretraining checkpoint.
 
 Current held-out results over 24 frames are in `artifacts/evaluation.json`
-(24 December 2026, CPU, Windows; Linux gives the same to three decimals):
+(24 December 2026, CPU, Windows; a Linux run the same day, not kept as a file, gave
+the same to three decimals):
 
 | Metric | Trained model | Baseline |
 |---|---:|---:|
