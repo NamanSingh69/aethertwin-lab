@@ -7,7 +7,7 @@
 
 A sensing cart (Unitree L2 LiDAR and Orbbec depth camera on a Raspberry Pi 5) streams raw data over Wi-Fi to a GPU
 laptop, which builds a 3D twin of the lab with tracking, risk fields and path planning, shown in a browser studio.
-It comes from the K-Explore Robotics programme at KIIT: a team of six, software and system design by
+It comes from the K-Explore Robotics programme at KIIT: a team of six, designed and built end to end by
 [Naman Singh](https://naman-singh-ai.vercel.app).
 
 | Measured | What it is | Source |

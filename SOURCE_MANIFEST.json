@@ -59,8 +59,8 @@
       "sha256": "bbb0c196b6bd2d9cca75fb65d588d643ef7051cfb68a0fa9567ab51e9c931731"
     },
     "README.md": {
-      "bytes": 28530,
-      "sha256": "647bee997abd0c93f0b9e570f6f634637780b4848eb8bf19dc1e7c7540c94f6f"
+      "bytes": 28533,
+      "sha256": "582b3a97979d249d20eeba1275cb36e186f8ab62fb1a13ce00a4d9d597decc0f"
     },
     "Run AetherTwin.cmd": {
       "bytes": 520,
@@ -5647,8 +5647,8 @@
       "sha256": "daeb5421f48062420cc5eba6aa87df62d7bd62836db252e9ab2bfcdc091199ae"
     },
     "web/landing.html": {
-      "bytes": 19191,
-      "sha256": "a8f5e24b4b8406c7da194f9205f482ac9f0c34a24c4190815f0fd513cef29d59"
+      "bytes": 19197,
+      "sha256": "2eedf52bfaf4e248d1042b2a4821349b4234876d466a7d04a7d4cfbe5e0a1537"
     },
     "web/package-lock.json": {
       "bytes": 59859,
